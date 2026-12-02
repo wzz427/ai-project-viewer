@@ -77,7 +77,7 @@
 | R2 | V3 | phase3 `image_file_viewer_fit_scale_tracks_resize` | 同上 + 拖宽侧栏 300px 后复位 | ✓ PASS×3 |
 | R5 | V4 | phase3 `md_lightbox_fit_scale_and_step` + 既有 lightbox 全部守卫(超舞台点击次 7→10 适配 1.15 步长) | 现场 MD 引用大 PNG(测完删) | ✓ PASS×3 |
 | R1/R4/R5 | V5 | offscreen 真实截图×4(paper Fit 41% / paper + 48% / glacier 100% / lightbox Fit 43%)视觉终审 | 临时项目(测完删) | ✓ 4/4 PASS |
-| R1–R5 | V6 | owner 升级 0.8.36 亲验 | owner 原图 | 待 owner |
+| R1–R5 | V6 | owner 升级 0.8.36 亲验 | owner 原图 | ✓ owner 验收通过(2026-12-02 原话「可以了」) |
 
 ## 六、变更与验收记录
 
@@ -85,4 +85,4 @@
 - 实现：新增 `src/lib/services/imageZoom.ts` 纯函数(`ZOOM_STEP_FACTOR=1.15`/fitScale/effectiveScale/stepZoom/formatZoomPercent/isActual100Active,D1–D5)+ 共享 `ImageStage.svelte` 挂 `ResizeObserver` 实时追踪 stage 尺寸(卸载即 disconnect,零常驻内存)并在 `zoomBy` 离开 Fit 时锚定 `fitScale` + `ImageViewer.svelte` / `Lightbox.svelte` 在加减号右侧常显 `.zoom-pct`(`tabular-nums` 不抖动)并修正 `100%` 按钮高亮条件。
 - 全档验证：`pnpm check` 0/0、`npx vitest run` **183/183**(+6)、`phase3-suite.py` **170 PASS×3 连跑**(+3 新守卫,首跑照出测试脚本手写 `.tree-row` 误用现改 `tree_row()` 即绿,零产品改动)、真实截图×4(双主题+文件/弹窗)视觉终审 4/4 PASS；Rust 零改动故 `cargo`/git-suite/freeze-guard/update-watch 免跑。
 - 发布：0.8.36 三处 bump(package.json/tauri.conf.json/Cargo.toml + Cargo.lock)；`publish-experience.ps1` 发布成功(staged 0.8.35→publishing 0.8.36)；产物核验 `ai-project-viewer.exe` UTF-16 `0.8.36 FOUND / 0.8.35 absent`，`update.json` 175B 无 BOM。
-- **下一动作=owner 验收(V6 人工)**：点亮起的 Update 升级 0.8.36 → 重开截图里的 2320×1682 大图：工具栏 `+`/`−` 右侧直接显示真实比例(~50% 多)、`Fit` 亮 `100%` 不亮；点 `+` 平滑增 15%、点 `−` 正常缩小、点 `100%` 回到原图 1:1；Markdown 文档里点击大图弹出的窗口表现一致。
+- **2026-12-02 InTest → Done**：owner 验收通过（原话「可以了」），无遗留项。
