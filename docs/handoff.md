@@ -28,6 +28,12 @@
 
 ## 一、现在在哪(最新在上)
 
+### 2026-12-02 · 0.8.36 图片实际缩放比例与平滑缩放已发,等 owner Update 验收(spec-024)
+
+- owner 截图报障(2320×1682 图):①实际比例 ~50% 多但工具栏只见 100%;②点 `+` 暴跳 120%+、步长过大;③建议加减号右侧常显当前实际比例、点加减号基于当前比例增减。**根因**:共享 `ImageStage` 在 `fit` 态从未计算实际倍率(`zoom` 硬停 `1`),工具栏在 Fit 下隐藏百分比且 `100%` 钮在任意手动倍率误亮;`zoomBy(1.25)` 从 `1` 起算导致 ~50% 点 `+` 跳 125%、点 `−` 反涨 80%。方案呈报后 owner 拍板「选项A(等比 15%),开工」。
+- 实现(spec-024 D1–D6):新纯函数 `services/imageZoom.ts`(fitScale/effectiveScale/stepZoom×1.15/超大图 <10% 下限放宽/isActual100Active)+`ImageStage` 挂 `ResizeObserver` 实时算实际比例(卸载即断,零新增常驻内存)并在离开 Fit 缩放时锚定 `fitScale`+`ImageViewer`/`Lightbox` 两处加减号右侧常显 `.zoom-pct`(`tabular-nums` 不抖动)并修正 `100%` 高亮。
+- 全档:check 0/0+vitest **183/183**(+6)+phase3 **170 PASS×3 连跑**(+3:大图 Fit 实际比例与步进/侧栏缩放追踪/弹窗同效)+真实截图×4(paper Fit 41%/paper + 48%/glacier 100%/lightbox Fit 43%)视觉终审 4/4 PASS;cargo/git-suite/freeze/update-watch 免跑(Rust 零改动)。**0.8.36 已发**(staged 0.8.35→publishing;exe UTF-16 核 0.8.36 FOUND/0.8.35 absent,json 175B 无 BOM)。账:spec-024/INDEX(InTest)/testing 0.8.36 行/architecture/V1.5 §197/handoff(本条)。**下一动作=owner 验收(V6 人工)**:Update→自动重启→打开原图:工具栏 `+`/`−` 右侧常显真实比例(~50% 多)、点 `+` 平滑涨 15%、点 `−` 正常缩小、点 `100%` 回 1:1 且仅 100% 时亮,MD 点图弹窗同效。
+
 ### 2026-11-18 · 0.8.35 标题栏版本号返修已发(0.8.34 发出去就是坏的),等 owner 再验(spec-023)
 
 - owner 截图报障「没看到版本号啊??」:0.8.34 标题栏光名字。**根因(干预实验实锤)**:原生 `setTitle` 是改动类窗口命令,`core:default` 不含 `core:window:allow-set-title`→被 Tauri v2 权限系统拒绝→`.catch(()=>{})` 静默吞;phase3 守卫断的 document.title 不走权限系统,**照绿放行**——「同串双写=可断言代理」在权限边界分叉(lessons L33)。修:①capabilities 授 set-title(加权限重建后探针当场翻转='AI Project Viewer 0.8.34');②失败 diagEvent 留痕不再静默;③守卫改 **win32 直读原生标题为主断言**(枚举 pid 窗口按名前缀过滤,排除 -siw 垫窗)+DOM 副检。全档:check 0/0+vitest 177/177+phase3 **167 PASS×3**(+1 净增);cargo/git-suite/freeze/update-watch 免跑。**0.8.35 已发**(exe UTF-16 核 0.8.35 FOUND/0.8.34 absent,json 135B 无 BOM)。账:spec-023 §四 D5+§六返修轮/INDEX/testing 0.8.35 行/architecture appTitle 行/V1.5 §197/handoff(本条)/lessons L33(独立 commit)。**下一动作=owner 再验**:Update→自动重启→左上角=「AI Project Viewer 0.8.35」(这次是原生标题直读断言过的)。

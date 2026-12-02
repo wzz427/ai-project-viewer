@@ -329,6 +329,15 @@ AppliedDPI 120 / width=1536 模拟最大化)用于一切几何断言与宽屏场
 | 全档 | check 0/0+vitest 177/177+phase3 **167 PASS×3 连跑**(+1 净增:双守卫取代原 DOM 单守卫);cargo/git-suite/freeze/update-watch/pdf 免跑(Rust 逻辑零改动/未触其域) |
 | 版本 | 0.8.35 三处 bump;updates=exp 0.8.35(staged 0.8.34→publishing;exe UTF-16 核 0.8.35 FOUND/0.8.34 absent;json 135B 无 BOM);owner 验收路径:Update→自动重启→**左上角=「AI Project Viewer 0.8.35」**(这次原生标题直读断言过,不是 DOM 代理)+任务栏悬停同显 |
 
+#### 0.8.36 图片实际缩放比例与平滑缩放(2026-12-02,owner 截图报障「当前显示比例错误+点加号暴跳+步长过大」,spec-024;已发体验渠道待验收)
+
+| 档 | 结果 |
+|---|---|
+| 根因 | `ImageStage.svelte` 在 `fit` 模式下靠 CSS `max-width/max-height: 100%` 缩放但从未计算实际倍率,`zoom` 始终硬停 `1`;两处工具栏(ImageViewer/Lightbox)在 Fit 下藏掉百分比只剩静态 `100%` 按钮(且 `100%` 高亮条件写 `mode==="actual"` 致 200%/60% 也误亮);`zoomBy(1.25)` 从 `1` 起算导致 ~50% 下点 `+` 一步跳 125%(放大 ~2.4 倍)、点 `−` 跳 80%(反而放大) |
+| 实现 | 新纯函数 `services/imageZoom.ts`(fitScale/effectiveScale/stepZoom×1.15/超大图 <10% 下限放宽/formatZoomPercent/isActual100Active,D1–D5)+共享 `ImageStage` 挂 `ResizeObserver` 实时追踪容器尺寸(卸载即断,零常驻内存)并在离开 Fit 时以 `fitScale` 为基数增减+`ImageViewer`/`Lightbox` 两处加减号右侧常显 `.zoom-pct`(`tabular-nums` 不抖动)并修 `100%` 高亮(owner 拍板选项 A 等比 15%) |
+| 全档 | check 0/0+vitest **183/183**(+6 `imageZoom.test.ts`)+phase3 **170 PASS×3 连跑**(+3:2320×1682 大图 `image_file_viewer_fit_scale_and_step`/`image_file_viewer_fit_scale_tracks_resize`/`md_lightbox_fit_scale_and_step`;既有 `md_lightbox_zoom_grows_past_stage` 点击次 7→10 适配 1.15 步长;首跑照出测试脚本手写 `.tree-row` 误用现改 `tree_row()` 即绿,零产品改动);视觉终审 **4/4 PASS**(offscreen 实拍 paper Fit 41%/paper + 48%/glacier 100%/lightbox Fit 43%);cargo/git-suite/freeze/update-watch/pdf 免跑(Rust 零改动/未触其域) |
+| 版本 | 0.8.36 三处 bump(+Cargo.lock);updates=exp 0.8.36(staged 0.8.35→publishing;exe UTF-16 核 0.8.36 FOUND/0.8.35 absent;json 175B 无 BOM);owner 验收路径:Update→自动重启→重开 2320×1682 图:工具栏 `+`/`−` 右侧常显真实比例(~50% 多)、点 `+` 平滑涨 15%、点 `−` 正常缩小、点 `100%` 回到原尺寸且仅 100% 时亮,MD 点图弹窗同效 |
+
 ### 4.10 Phase 7 Git Review(2026-10-10,spec-007;全部通过)
 
 | 档 | 结果 |

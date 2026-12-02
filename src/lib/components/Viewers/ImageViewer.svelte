@@ -11,6 +11,12 @@
     type RuntimeTab,
   } from "$lib/stores/tabsStore.svelte";
   import { t } from "$lib/i18n/t.svelte";
+  import {
+    ZOOM_STEP_FACTOR,
+    formatZoomPercent,
+    isActual100Active,
+    type ImageStageView,
+  } from "$lib/services/imageZoom";
   import ImageStage from "./ImageStage.svelte";
 
   let { rootPath, tab }: { rootPath: string; tab: RuntimeTab } = $props();
@@ -21,24 +27,28 @@
     return c?.kind === "media" ? c.dataUrl : "";
   }
 
-  // Toolbar mirror of the stage's view state (spec-021 D1): buttons stay
-  // owned by this component, the model by ImageStage.
+  // Toolbar mirror of the stage's view state (spec-021 D1 / spec-024):
+  // buttons stay owned by this component, the zoom/fit model by ImageStage.
   let stage = $state<ImageStage | null>(null);
-  let view = $state<{
-    mode: "fit" | "actual";
-    zoom: number;
-    natural: { w: number; h: number } | null;
-  }>({ mode: "fit", zoom: 1, natural: null });
+  let view = $state<ImageStageView>({
+    mode: "fit",
+    zoom: 1,
+    effectiveZoom: null,
+    natural: null,
+  });
 </script>
 
 <div class="image-viewer">
   <div class="toolbar" role="toolbar" aria-label={t("viewer.imageControls")}>
     <button class:active={view.mode === "fit"} onclick={() => stage?.setFit()}>{t("viewer.fit")}</button>
-    <button class:active={view.mode === "actual"} onclick={() => stage?.setActual()}>100%</button>
-    <button onclick={() => stage?.zoomBy(1.25)} aria-label={t("viewer.zoomIn")}>+</button>
-    <button onclick={() => stage?.zoomBy(1 / 1.25)} aria-label={t("viewer.zoomOut")}>−</button>
+    <button class:active={isActual100Active(view.mode, view.zoom)} onclick={() => stage?.setActual()}>100%</button>
+    <button onclick={() => stage?.zoomBy(ZOOM_STEP_FACTOR)} aria-label={t("viewer.zoomIn")}>+</button>
+    <button onclick={() => stage?.zoomBy(1 / ZOOM_STEP_FACTOR)} aria-label={t("viewer.zoomOut")}>−</button>
     {#if view.natural}
-      <span class="muted">{view.natural.w}×{view.natural.h}{view.mode === "actual" ? ` · ${Math.round(view.zoom * 100)}%` : ""}</span>
+      {#if view.effectiveZoom !== null}
+        <span class="zoom-pct">{formatZoomPercent(view.effectiveZoom)}</span>
+      {/if}
+      <span class="muted">{view.natural.w}×{view.natural.h}</span>
     {/if}
   </div>
 
@@ -76,8 +86,16 @@
     background: var(--bg-active);
   }
 
+  .toolbar .zoom-pct {
+    margin-left: 6px;
+    min-width: 3.4em;
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+  }
+
   .toolbar .muted {
-    margin-left: 8px;
+    margin-left: 4px;
     font-size: var(--text-xs);
     color: var(--text-muted);
   }

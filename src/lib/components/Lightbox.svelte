@@ -11,14 +11,21 @@
    */
   import { lightboxState, closeLightbox } from "$lib/stores/lightboxStore.svelte";
   import { t } from "$lib/i18n/t.svelte";
+  import {
+    ZOOM_STEP_FACTOR,
+    formatZoomPercent,
+    isActual100Active,
+    type ImageStageView,
+  } from "$lib/services/imageZoom";
   import ImageStage from "./Viewers/ImageStage.svelte";
 
   let stage = $state<ImageStage | null>(null);
-  let view = $state<{
-    mode: "fit" | "actual";
-    zoom: number;
-    natural: { w: number; h: number } | null;
-  }>({ mode: "fit", zoom: 1, natural: null });
+  let view = $state<ImageStageView>({
+    mode: "fit",
+    zoom: 1,
+    effectiveZoom: null,
+    natural: null,
+  });
 
   // Movable window (owner 2026-11-16: "看图窗口无法通过鼠标去移动"): grab
   // the top bar and drag the whole panel anywhere. The offset rides a
@@ -124,11 +131,14 @@
       >
         <div class="zoom-group">
           <button class:active={view.mode === "fit"} onclick={() => stage?.setFit()}>{t("viewer.fit")}</button>
-          <button class:active={view.mode === "actual"} onclick={() => stage?.setActual()}>100%</button>
-          <button onclick={() => stage?.zoomBy(1.25)} aria-label={t("viewer.zoomIn")}>+</button>
-          <button onclick={() => stage?.zoomBy(1 / 1.25)} aria-label={t("viewer.zoomOut")}>−</button>
+          <button class:active={isActual100Active(view.mode, view.zoom)} onclick={() => stage?.setActual()}>100%</button>
+          <button onclick={() => stage?.zoomBy(ZOOM_STEP_FACTOR)} aria-label={t("viewer.zoomIn")}>+</button>
+          <button onclick={() => stage?.zoomBy(1 / ZOOM_STEP_FACTOR)} aria-label={t("viewer.zoomOut")}>−</button>
           {#if view.natural}
-            <span class="readout">{view.natural.w}×{view.natural.h}{view.mode === "actual" ? ` · ${Math.round(view.zoom * 100)}%` : ""}</span>
+            {#if view.effectiveZoom !== null}
+              <span class="zoom-pct">{formatZoomPercent(view.effectiveZoom)}</span>
+            {/if}
+            <span class="readout">{view.natural.w}×{view.natural.h}</span>
           {/if}
         </div>
         <button class="close" onclick={closeLightbox} aria-label={t("common.close")}>×</button>
@@ -215,8 +225,16 @@
     padding: 2px 9px;
   }
 
+  .zoom-pct {
+    margin-left: 6px;
+    min-width: 3.4em;
+    font-size: var(--text-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--lightbox-ink);
+  }
+
   .readout {
-    margin-left: 8px;
+    margin-left: 4px;
     font-size: var(--text-xs);
     color: color-mix(in srgb, var(--lightbox-ink) 65%, transparent);
   }

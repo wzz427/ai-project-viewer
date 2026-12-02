@@ -9,6 +9,16 @@
    * functions (setFit/setActual/zoomBy) while mirroring the view state
    * they need for their toolbar via the `onview` callback.
    */
+  import {
+    ZOOM_STEP_FACTOR,
+    computeFitScale,
+    effectiveScale,
+    stepZoom,
+    type ImageStageView,
+    type ImageViewMode,
+    type Size,
+  } from "$lib/services/imageZoom";
+
   let {
     src,
     alt,
@@ -16,17 +26,40 @@
   }: {
     src: string;
     alt: string;
-    onview?: (v: {
-      mode: "fit" | "actual";
-      zoom: number;
-      natural: { w: number; h: number } | null;
-    }) => void;
+    onview?: (v: ImageStageView) => void;
   } = $props();
 
-  // "fit" | "actual" modes; zoom = scale multiplier under "actual".
-  let mode = $state<"fit" | "actual">("fit");
+  // "fit" | "actual" modes; zoom = explicit scale multiplier under "actual".
+  let mode = $state<ImageViewMode>("fit");
   let zoom = $state(1);
-  let natural = $state<{ w: number; h: number } | null>(null);
+  let natural = $state<Size | null>(null);
+
+  // Track stage content box via ResizeObserver (spec-024 D2) so fit mode
+  // knows its actual displayed scale in real time as window/sidebar resize;
+  // disconnects on unmount (zero persistent footprint).
+  let stageEl = $state<HTMLDivElement | null>(null);
+  let stageSize = $state<Size | null>(null);
+
+  $effect(() => {
+    const el = stageEl;
+    if (!el) return;
+    const measure = (w: number, h: number) => {
+      if (w <= 0 || h <= 0) return;
+      if (stageSize && stageSize.w === w && stageSize.h === h) return;
+      stageSize = { w, h };
+    };
+    measure(el.clientWidth, el.clientHeight);
+    const obs = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      measure(entry.contentRect.width, entry.contentRect.height);
+    });
+    obs.observe(el);
+    return () => obs.disconnect();
+  });
+
+  const fitScale = $derived(computeFitScale(natural, stageSize));
+  const effectiveZoom = $derived(effectiveScale(mode, zoom, fitScale));
 
   // Pan offset in CSS pixels while zoomed beyond the viewport.
   let panX = $state(0);
@@ -37,7 +70,7 @@
 
   // Toolbar mirror: every view change reports out once.
   $effect(() => {
-    onview?.({ mode, zoom, natural });
+    onview?.({ mode, zoom, effectiveZoom, natural });
   });
 
   // A new src is a new picture — old zoom/pan are meaningless (spec-021
@@ -67,13 +100,17 @@
   }
 
   export function zoomBy(factor: number) {
+    // Anchor to current effective scale when stepping out of fit mode
+    // (spec-024): never leap from a ~50% fit straight to 100%*factor, and
+    // never let zoom-out enlarge a fitted image.
+    const base = mode === "fit" ? (fitScale ?? 1) : zoom;
     mode = "actual";
-    zoom = Math.min(8, Math.max(0.1, +(zoom * factor).toFixed(3)));
+    zoom = stepZoom(base, factor, fitScale);
   }
 
   function onWheel(e: WheelEvent) {
     e.preventDefault();
-    zoomBy(e.deltaY < 0 ? 1.15 : 1 / 1.15);
+    zoomBy(e.deltaY < 0 ? ZOOM_STEP_FACTOR : 1 / ZOOM_STEP_FACTOR);
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -99,6 +136,7 @@
 
 <div
   class="stage"
+  bind:this={stageEl}
   role="presentation"
   onwheel={onWheel}
   onpointerdown={onPointerDown}

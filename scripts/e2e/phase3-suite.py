@@ -8,8 +8,10 @@ import ctypes
 import json
 import os
 import shutil
+import struct
 import subprocess
 import time
+import zlib
 
 from playwright.sync_api import sync_playwright
 
@@ -539,9 +541,11 @@ with sync_playwright() as p:
     # FREEZE the render (flex-shrink clamped the image back to the stage
     # width while the readout kept counting); the popup itself could not
     # be moved. Guards pin both fixes.
+    # (spec-024: button step tightened 1.25 -> 1.15, so 10 clicks -> ~4.05x
+    #  on the 480px fixture reliably exceeds the ~1230px stage.)
     page.locator(".rendered.md img").first.click()
     lb.wait_for(state="visible", timeout=4000)
-    for _ in range(7):
+    for _ in range(10):
         page.locator(".lightbox .bar button[aria-label='Zoom in']").click()
         time.sleep(0.12)
     zoom_info = page.evaluate("""() => {
@@ -629,6 +633,168 @@ with sync_playwright() as p:
     check("image_file_viewer_actual_size",
           abs(file_vw["w"] - file_vw["n"]) <= 1 and file_vw["n"] == 120,
           str(file_vw))
+
+    # --- spec-024 (owner 2026-12-02 screenshot bug): fitted large image must
+    # display its real rendered percentage beside + / -, step from that actual
+    # scale (x1.15, never leaping ~50% -> 125% or growing on "-"), track
+    # stage resizes live, and only highlight 100% at real 100%. ---
+    def _make_png(w, h):
+        def chunk(tag, data):
+            return (struct.pack(">I", len(data)) + tag + data
+                    + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF))
+        row = b"\x00" + b"\xdc" * w
+        raw = zlib.compress(row * h, level=6)
+        return (b"\x89PNG\r\n\x1a\n"
+                + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+                + chunk(b"IDAT", raw)
+                + chunk(b"IEND", b""))
+
+    large_png_name = "aiv-large-zoom.png"
+    large_png_path = os.path.join(PROJECT, "assets", large_png_name)
+    large_md_name = "aiv-large-zoom.md"
+    large_md_path = os.path.join(PROJECT, large_md_name)
+    try:
+        with open(large_png_path, "wb") as f:
+            f.write(_make_png(2320, 1682))
+        with open(large_md_path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"# Large zoom\n\n![big](assets/{large_png_name})\n")
+
+        tree_row(large_png_name).wait_for(state="visible", timeout=6000)
+        open_file(large_png_name)
+        page.wait_for_function(
+            "() => { const i = document.querySelector('.image-viewer img');"
+            " const p = document.querySelector('.image-viewer .zoom-pct');"
+            " return i && i.naturalWidth === 2320 && p && p.textContent.trim().endsWith('%'); }",
+            timeout=6000)
+
+        def _img_state(sel_root):
+            return page.evaluate(f"""() => {{
+                const root = document.querySelector({sel_root!r});
+                const img = root.querySelector('img');
+                const pctEl = root.querySelector('.zoom-pct');
+                const btns = [...root.querySelectorAll('button')];
+                const fitBtn = btns.find(b => b.textContent.trim() === 'Fit');
+                const b100 = btns.find(b => b.textContent.trim() === '100%');
+                const bMinus = root.querySelector("button[aria-label='Zoom out']");
+                const pctText = pctEl ? pctEl.textContent.trim() : '';
+                const pctVal = parseInt(pctText, 10);
+                const rect = img.getBoundingClientRect();
+                const pctRect = pctEl ? pctEl.getBoundingClientRect() : null;
+                const minusRect = bMinus ? bMinus.getBoundingClientRect() : null;
+                return {{
+                    pctText,
+                    pctVal,
+                    renderedW: rect.width,
+                    naturalW: img.naturalWidth,
+                    realPct: Math.round(rect.width / img.naturalWidth * 100),
+                    fitActive: !!(fitBtn && fitBtn.classList.contains('active')),
+                    b100Active: !!(b100 && b100.classList.contains('active')),
+                    pctRightOfMinus: !!(pctRect && minusRect && pctRect.left >= minusRect.right),
+                }};
+            }}""")
+
+        s_fit = _img_state(".image-viewer")
+        page.locator(".image-viewer .toolbar button[aria-label='Zoom in']").click()
+        time.sleep(0.15)
+        s_plus = _img_state(".image-viewer")
+        page.locator(".image-viewer .toolbar button", has_text="Fit").click()
+        time.sleep(0.15)
+        page.locator(".image-viewer .toolbar button[aria-label='Zoom out']").click()
+        time.sleep(0.15)
+        s_minus = _img_state(".image-viewer")
+        page.locator(".image-viewer .toolbar button", has_text="100%").click()
+        time.sleep(0.15)
+        s_100 = _img_state(".image-viewer")
+        page.locator(".image-viewer .toolbar button[aria-label='Zoom in']").click()
+        time.sleep(0.15)
+        s_115 = _img_state(".image-viewer")
+
+        expected_plus = round(s_fit["realPct"] * 1.15)
+        check("image_file_viewer_fit_scale_and_step",
+              s_fit["pctVal"] < 100
+              and abs(s_fit["pctVal"] - s_fit["realPct"]) <= 1
+              and s_fit["fitActive"] and not s_fit["b100Active"]
+              and s_fit["pctRightOfMinus"]
+              and s_plus["pctVal"] > s_fit["pctVal"]
+              and abs(s_plus["pctVal"] - expected_plus) <= 2
+              and s_plus["renderedW"] > s_fit["renderedW"]
+              and not s_plus["fitActive"] and not s_plus["b100Active"]
+              and s_minus["pctVal"] < s_fit["pctVal"]
+              and s_minus["renderedW"] < s_fit["renderedW"]
+              and s_100["pctText"] == "100%"
+              and abs(s_100["renderedW"] - 2320) <= 2
+              and s_100["b100Active"] and not s_100["fitActive"]
+              and s_115["pctText"] == "115%"
+              and not s_115["b100Active"],
+              f"fit={s_fit} plus={s_plus} minus={s_minus} 100={s_100} 115={s_115}")
+
+        # Resize tracking: widen sidebar so the stage shrinks -> fit % updates live
+        page.locator(".image-viewer .toolbar button", has_text="Fit").click()
+        time.sleep(0.15)
+        r_before = _img_state(".image-viewer")
+        resizer = page.locator(".sidebar-resizer").bounding_box()
+        page.mouse.move(resizer["x"] + resizer["width"] / 2,
+                        resizer["y"] + resizer["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(resizer["x"] + 300, resizer["y"] + resizer["height"] / 2, steps=8)
+        page.mouse.up()
+        time.sleep(0.25)
+        r_after = _img_state(".image-viewer")
+        # restore sidebar width back to original
+        resizer2 = page.locator(".sidebar-resizer").bounding_box()
+        page.mouse.move(resizer2["x"] + resizer2["width"] / 2,
+                        resizer2["y"] + resizer2["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(resizer["x"] + resizer["width"] / 2,
+                        resizer["y"] + resizer["height"] / 2, steps=8)
+        page.mouse.up()
+        time.sleep(0.2)
+        check("image_file_viewer_fit_scale_tracks_resize",
+              r_after["pctVal"] < r_before["pctVal"]
+              and abs(r_after["pctVal"] - r_after["realPct"]) <= 1,
+              f"before={r_before} after={r_after}")
+
+        # Shared stage parity in Markdown Lightbox on the same 2320x1682 image
+        tree_row(large_md_name).wait_for(state="visible", timeout=6000)
+        open_file(large_md_name)
+        page.wait_for_function(
+            "() => { const i = document.querySelector('.rendered.md img');"
+            " return i && i.src.startsWith('data:') && i.naturalWidth === 2320; }",
+            timeout=8000)
+        page.locator(".rendered.md img").first.click()
+        lb.wait_for(state="visible", timeout=4000)
+        page.wait_for_function(
+            "() => { const p = document.querySelector('.lightbox .zoom-pct');"
+            " return p && p.textContent.trim().endsWith('%'); }",
+            timeout=4000)
+        lb_fit = _img_state(".lightbox")
+        page.locator(".lightbox .bar button[aria-label='Zoom in']").click()
+        time.sleep(0.15)
+        lb_plus = _img_state(".lightbox")
+        page.locator(".lightbox .bar button", has_text="Fit").click()
+        time.sleep(0.15)
+        page.locator(".lightbox .bar button[aria-label='Zoom out']").click()
+        time.sleep(0.15)
+        lb_minus = _img_state(".lightbox")
+        page.keyboard.press("Escape")
+        time.sleep(0.2)
+        lb_expected_plus = round(lb_fit["realPct"] * 1.15)
+        check("md_lightbox_fit_scale_and_step",
+              lb_fit["pctVal"] < 100
+              and abs(lb_fit["pctVal"] - lb_fit["realPct"]) <= 1
+              and lb_fit["fitActive"] and not lb_fit["b100Active"]
+              and lb_fit["pctRightOfMinus"]
+              and lb_plus["pctVal"] > lb_fit["pctVal"]
+              and abs(lb_plus["pctVal"] - lb_expected_plus) <= 2
+              and not lb_plus["fitActive"] and not lb_plus["b100Active"]
+              and lb_minus["pctVal"] < lb_fit["pctVal"]
+              and lb_minus["renderedW"] < lb_fit["renderedW"],
+              f"fit={lb_fit} plus={lb_plus} minus={lb_minus}")
+    finally:
+        for p in (large_png_path, large_md_path):
+            if os.path.exists(p):
+                os.remove(p)
+
     open_file("README.md")
 
     # --- batch closes via tab menu (owner 2026-10-13): left/right/others,
