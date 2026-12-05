@@ -109,21 +109,22 @@ ProjectViewer/(仓库根)
 ├── scripts/publish-experience.ps1(每轮交付:构建 .exp 配置+放 updates+写 update.json——交付流程见 testing.md §2f;**0.8.21 spec-019 原子落盘**:staging 临时名+rename+文件锁重试,发布瞬间运行中客户端自动点亮 Update 按钮)
 ├── scripts/e2e/ —— e2e/工装脚本集群(档位与跑法唯一真值=docs/testing.md §1/§3;⚠️ 零打扰红线:aivlaunch.py PID 限定启动,绝不按进程名杀/按标题找窗)
 │   ├── 回归五套:phase3-suite / git-suite / recent-suite / acceptance-r3 / pdf-suite(夹具自建,make-fixtures/oracle 供)+update-watch-suite(spec-019 发布即点亮,伪体验布局)
+│   ├── spec025_tabs.py —— spec-025 等宽项目页签守卫 18 条(三个隔离实例:3/10/30 个项目,各自状态文件+CDP 9241–9243;可单跑,phase3-suite 末尾自动调用;设 AIV_SPEC025_SHOTS=<目录> 另出 8 张双主题截图供视觉终审);aivlaunch.py 同轮加 main_window_of(pid):先按 pid 限定,再在该 pid 的窗口里按标题前缀挑最大的真主窗、不看可见性(隐藏启动下唯一可见窗是单实例垫窗,L42)
 │   ├── benchmark-suite.py —— T3 全量性能档(A–I+Baseline;🔴 owner 批准才跑,结果落 %TEMP%\aiv-bench)
 │   ├── freeze-repro.py / freeze-probe.py —— 内容冻结复现器/探针(0.7.12 大案工装;probe 支持 FREEZE_PROBE_EXE/FAST)
 │   ├── live-inspect.py —— 活体直连(CDP 9322 只读快照;不启不杀不聚焦;现场报障第一动作,D13)
 │   ├── icon-align-probe.py —— 图标几何量测(0.8.18:连活体把 svg 栅格化算墨迹中心/按钮盒高,像素级对齐问题先量测后修,铁律 §2.3-6 先例)
-│   └── visual-check-014.py —— spec-014 视觉自检(双主题 7 张截图,offscreen 显示窗口 CDP 出图;截图供人眼/视觉模型终审)
+│   └── visual-check-014.py —— spec-014 视觉自检(双主题 8 张截图[脚本实出 8 张,原记 7],offscreen 显示窗口 CDP 出图;截图供人眼/视觉模型终审;0.8.37 修复失效点:找主窗改 aivlaunch.main_window_of[原按旧标题精确匹配]、主题名改 paper/glacier[原用已退役的 light/dark])
 ├── src-tauri/experience.conf.json(体验版构建片段:identifier .exp,数据/单实例与开发版全隔离)
 ├── public/favicon.png
 ├── src/ —— Svelte + TypeScript 前端
 │   ├── main.ts / App.svelte / app.css(主题 tokens,data-theme 切换)
 │   └── lib/
-│       ├── components/ProjectTabs/(顶栏项目标签:增/删/切/active;**AddProjectMenu=0.7.3 + 号两段式菜单,V1.5 §198**:Browse 永第一项+Open Recent 列表悬停✕+Clear,空表时 + 仍直开选框)
+│       ├── components/ProjectTabs/(顶栏项目标签:增/删/切/active;**AddProjectMenu=0.7.3 + 号两段式菜单,V1.5 §198**:Browse 永第一项+Open Recent 列表悬停✕+Clear,空表时 + 仍直开选框;**0.8.37 spec-025:项目页签等宽 160px**——`.tab` `flex: 0 1 160px` + 显式骨架下限 73px(由条上四个尺寸变量 `--tab-pad/--tab-gap/--tab-avatar/--tab-icon` 算出,lessons L53)+ 名字省略号 + git 状态图标右对齐 + 悬停 title=名称⏎路径,+ 号不收缩;UpdateButton 同轮加不收缩)
 │       ├── components/ContextMenu/(ProjectContextMenu:项目右键菜单,顶栏标签与 Files 面板路径共用)
 │       ├── components/SidebarHeader/(Files/Git[徽标 §9]/🔍**spec-017 按路径定位入口,Ctrl+L 同**/⚙/↻;0.8.18:↻ 钮 .glyph 改 inline-flex——inline-block 下行内 svg 吃文字基线降部空隙,按钮被撑高 3.5px 致三图标错位[owner 报障,icon-align-probe 几何量测定凶])
 │       ├── components/FileTree/(FileTree 宿主 / TreeItem 递归行 / NodeContextMenu Pin 右键)
-│       ├── components/ProjectTabs/FileTabs.svelte(主区文件标签条)
+│       ├── components/ProjectTabs/FileTabs.svelte(主区文件标签条;0.8.37 spec-025:条藏横向滚动条+滚轮横滚,宽度规则不动)
 │       ├── components/LocateDialog.svelte(**spec-017 按路径定位对话框**:App 根单槽渲染同 ErrorDialog 模式,打开即聚焦+全选;编排住 locateStore,纯逻辑住 services/locatePath.ts)
 │       ├── components/Lightbox.svelte(**spec-021 MD 图片点击放大弹窗**:App 根单槽渲染同 ErrorDialog 模式,暗面 token 衬图;内嵌共享 ImageStage;文案复用 viewer.* 词典)
 │       ├── components/Viewers/(ActiveViewer 路由(**Phase 9:{#key}=rel+contentRev——外部重读后 CodeMirror/PDF 重挂载换内容,§160.5 保滚动**) / MarkdownViewer / **CodeViewer+codeLanguages+codeSearchRegistry(0.7.4:字号一变即重建编辑器实例——CSS 变量改字号 CM 看不见,缓存行高过期致行号列逐行漂移(owner 截图报障);行号随正文同字号)** / JsonViewer / ImageViewer / **PdfViewer(Phase 5:pdfjs legacy+工具栏+虚拟化+切离释放)** / **DiffViewer(Phase 7:side-by-side 并排 diff 单槽视图,0.6.8 返修:双栏行号+路径列头+红绿对置+空侧斜纹+折叠计数条,parseUnifiedDiff 纯解析(D16);§72 超限 Open in VS Code,Esc/× 关)** / **CommitDetailView(0.6.8 返修:提交详情单槽——Message/作者/日期/Hash/文件列表,文件点入提交视角 diff)** / UnsupportedViewer / **ViewerToolbar+activeFind(0.6:文本类统一操作栏=全局字号+Find;Ctrl+F 注册表)** / **ExecutableInfoViewer(Phase 8:§122 exe 信息卡=stat 纯字段,无内容缓冲)** / **ErrorDialog(0.6.13:窗口正中单槽错误弹窗=Run 失败醒目反馈,§119 修订;Esc/OK/背板关)** / **ImageStage(0.8.29 spec-021:fit/actual+滚轮+拖动的共享缩放舞台,ImageViewer 与 Lightbox 同一模型;0.8.36 spec-024:挂 ResizeObserver 实时算 fitScale 并上报 effectiveZoom,离开 fit 缩放锚定当前实际比例而非 1.0,卸载即断零常驻)**)
@@ -140,10 +141,10 @@ ProjectViewer/(仓库根)
 │       ├── stores/tabsStore.svelte.ts(每项目 FileTabState+内容缓存(SvelteMap——$state 深代理不包 Map,lessons L13);恢复入口 restoreTabs/ensureContentLoaded;激活/切换文件时 closeDiff 让位 diff 视图;**Phase 9:reloadFile(§82 单文件重读原语,Ctrl+R 与 watcher 共用;contentRev++ 驱动查看器换装)+applyTabRenames(§84 页签/缓存键/active 跟随改名)**)
 │       ├── stores/errorDialogStore.svelte.ts(0.6.13:居中错误弹窗单槽)/
 │       ├── stores/watcherStore.svelte.ts(Phase 9 编排:listen fs-changed→改名应用→refreshProject→开着的页签按需 reloadFile→refreshGitNow(**直取非防抖,L34:事件可在隐藏窗到达,定时器会冻**)→激活页签变了才 toast §82;**0.7.1 起单 lane 串行+忙时合并批次防堆积(L35),lane 内无 setTimeout**)/
-│       ├── stores/gitStore.svelte.ts(Phase 7 运行时 git 态,§20 零持久化:每项目快照+marks 缓存;refreshGit 400ms 防抖/refreshGitNow 启动直取(隐藏窗口 timer 冻结,lessons L28);单槽 gitViewSlot(diff/commit 两态,0.6.8 返修;Git 视图接管主区时 App 隐藏 FileTabs);forgetGit 随项目移除)/
+│       ├── stores/gitStore.svelte.ts(Phase 7 运行时 git 态,§20 零持久化:每项目快照+marks 缓存;refreshGit 400ms 防抖/refreshGitNow 启动直取(隐藏窗口 timer 冻结,lessons L28);单槽 gitViewSlot(diff/commit 两态,0.6.8 返修;Git 视图接管主区时 App 隐藏 FileTabs);forgetGit 随项目移除;**0.8.37:projectGitState 新建状态对象后从仓读回再返回**——`$state` 读回的是代理,原样返回会让 fetchInto 的身份核对丢弃每个项目的首次取数=未激活项目页签启动后无 git 图标,lessons L52)/
 │       ├── stores/recentStore.svelte.ts(0.7.3 Open Recent MRU 态,§198:≤10 条 canonical 路径 record/remove/clear/restore;持久化搭 appState.recentFolders 可选字段与 stateSync 既有防抖车,零新增定时器)
 │       ├── services/appState.ts(持久化纯函数:白名单序列化+自愈解析;0.7.3 recentFolders 可选字段——非空才写、读取截断自愈,恢复只 adopt 不 record)+ sessionRestore.svelte.ts(启动恢复编排:resolve 校验,失效项目跳过)+ stateSync.svelte.ts($effect.root 防抖 800ms 保存+pagehide flush)
-│       ├── services/debugHook.ts(0.7.11:window.__aiv.snapshot() 只读探查钩子——projects/tabs 每根态/DOM 查看器身份(data-rel 对照)/日志环摘要;live-inspect.py 经 CDP 9322 直取,pre-0.7.12 客户端自动回退 DOM 比对)
+│       ├── services/debugHook.ts(0.7.11:window.__aiv.snapshot() 只读探查钩子——projects/tabs 每根态/DOM 查看器身份(data-rel 对照)/日志环摘要;live-inspect.py 经 CDP 9322 直取,pre-0.7.12 客户端自动回退 DOM 比对;**0.8.37:快照加每项目 git 状态 status/error/loading**——`$state` 代理类身份 bug 单测看不见,只能这样读真实实例的 store 实况)
 │       ├── services/avatarColor.ts(0.7.14:rootPath FNV-1a hash→8 色板稳定徽标色+首字母,spec-014 D3)
 │       ├── components/Icon.svelte(0.7.14:全应用唯一图标表——16 枚内联 SVG/2px 描边/currentColor,替换全部 Unicode/emoji 字形;FILE_ICONS 类型族映射消费 viewerType 路由,spec-014 D1/D4)+ services/viewerType.ts iconFamilyOf(类型图标族=查看器路由同源)
 │       ├── constants/treeVisibility.ts(可见性过滤;8 名单唯一真值在 Rust file_tree.rs;**spec-018 B 增派生临时显示**:openChainDirs/keepNamesUnder 由打开页签现算隐藏祖先链,visibleEntries 加 keepNames 豁免——零驻留,关页签即隐)
@@ -151,6 +152,7 @@ ProjectViewer/(仓库根)
 │           locatePath.ts(**spec-017 纯函数**:normalizeInput 引号/斜杠/大小写/盘符归一+matchProject 最长根前缀+resolveRel 逐段 ci 走查回真名+searchFallbackQuery+mergeProjectSearches 跨项目合并[页签序/合并后重截断,0.8.31],vitest 直测)/
 │           mdLinks.ts(**spec-018 纯函数**:resolveDocLink 把 markdown 内链/图片 href 归一为树同构规范 rel——剥锚点查询/percent 解码/`\` 分隔/`.` `..` 消解/`/` 根相对/逃逸根 null,MarkdownViewer 唯一消费点,vitest 直测)/
 │           imageZoom.ts(**spec-024 纯函数**:ZOOM_STEP_FACTOR=1.15/computeFitScale/effectiveScale/stepZoom[含超大图 <10% 下限放宽]/formatZoomPercent/isActual100Active,ImageStage+ImageViewer+Lightbox 唯一缩放数学源,vitest 直测)/
+│           tabStripScroll.ts(**spec-025 DOM 函数**:wheelScrollsX——只能横向滚动的条上把竖向滚轮转成左右滚(Chromium 原生不滚,仅 Shift+滚轮/触控板 deltaX);不可滚或已到头不拦截,deltaX 手势交还浏览器;ProjectTabs 与 FileTabs 两条共用,无状态随元素生灭零驻留;node 环境单测不覆盖,由 e2e spec025 守)/
 │           treeSort.ts(显示序纯函数,§33–36)/ treeSort.test.ts(vitest)/ watcherIgnore.ts(§32 清单,与可见性分家;**Phase 9 起为 Rust watcher.rs 同款清单的 TS 侧镜像(注释互指,D8)**)/
 │           watcherApply.ts(Phase 9 纯函数:needsReload 精确路径/isGone 含目录前缀/renamedRel 改名映射+vitest)/
 │           recentList.ts(0.7.3 Open Recent 纯函数,§198:insertRecent MRU 去重截断+recentName/recentParent 行拆分,vitest 直测)/
@@ -176,6 +178,7 @@ ProjectViewer/(仓库根)
 | 项目增/删/去重逻辑 | src/lib/stores/projectStore.svelte.ts + src-tauri/src/project/manager.rs |
 | Open Recent 最近文件夹(0.7.3,§198) | stores/recentStore.svelte.ts(态)+ services/recentList.ts(纯函数)+ components/ProjectTabs/AddProjectMenu(+ 号菜单)+ EmptyState(只读列表)+ projectStore.addProjectFromPath(记录点)+ project/manager.rs paths_exist(置灰)+ appState recentFolders(持久化) |
 | 顶栏标签 UI / 右键菜单 | src/lib/components/ProjectTabs/ProjectTabs.svelte |
+| 项目页签等宽与两条标签条的滚动条/滚轮横滚(0.8.37,spec-025) | ProjectTabs.svelte + FileTabs.svelte(条样式与 wheel 挂载)+ UpdateButton.svelte(不收缩)+ services/tabStripScroll.ts(共享滚轮横滚)+ app.css(html 藏滚动条);守卫 scripts/e2e/spec025_tabs.py(可单跑,phase3 末尾自动带) |
 | 右键移交条目(树/页签/项目,§135–141 分型唯一真源) | src/lib/services/handoffMenu.ts(菜单构建+剪贴板)+ src-tauri/src/handoff.rs(命令) |
 | 侧栏 Files/Git/Settings(含头部 ↻ Refresh 图标,0.6.5/0.6.6) | src/lib/components/SidebarHeader + SidebarPanels |
 | 按路径定位(0.8.18,spec-017/V1.5 §200) | services/locatePath.ts(归一/匹配/走查纯函数)+ stores/locateStore.svelte.ts(编排)+ components/LocateDialog.svelte + SidebarHeader 🔍 按钮 + shortcuts.ts ctrl+l;复用 fileTreeStore.ensureDirLoaded/revealInTree + tabsStore.openFile |
@@ -204,6 +207,7 @@ ProjectViewer/(仓库根)
 
 | 日期 | 版本 | 变更 | 触发 |
 |---|---|---|---|
+| 2026-12-05 | 0.8.37 | **项目页签等宽与标签条滚动(spec-025)**:项目页签 `flex: 0 1 160px` + 显式骨架下限 73px(由条上四个尺寸变量算出)+ 名字 `flex: 1` 占满剩余(省略号、git 状态图标自然靠右)+ 悬停 title=名称⏎路径;两条标签条 `scrollbar-width: none` + 新 `services/tabStripScroll.ts`(竖向滚轮转横向滚,不可滚/已到头不拦截;0.7.18 记在账上的三处样式从未入库,本轮恢复+常驻守卫,lessons L54);加号与 Update 不收缩。顺手修 gitStore `$state` 代理身份 bug(未激活项目页签启动后无 git 图标,lessons L52);`debugHook` 快照加每项目 git 状态;`aivlaunch.main_window_of` + 两个失效 e2e 脚本修复。check 0/0+vitest 183/183+phase3 **188 PASS×3**(+18)+recent 21+acceptance-r3 8+git-suite 33+update-watch 4+freeze PASS+视觉终审 8/8 PASS | owner 截图需求(2026-12-05,标签等宽/超长省略号/悬停显示完整名称)→拍板「页间宽度按 160px,其他的按你的推荐,开工吧」 |
 | 2026-12-02 | 0.8.36 | **图片实际缩放比例与平滑缩放(spec-024)**:新增 `services/imageZoom.ts` 纯函数(D1–D5)+共享 `ImageStage` 挂 `ResizeObserver` 实时算 `fitScale`(卸载即断零常驻),离开 Fit 点 `+/-`/滚轮一律锚定当前实际比例按等比 `1.15` 增减(消除 ~50%→125% 暴跳与点 `−` 反涨);`ImageViewer`/`Lightbox` 加减号右侧常显 `.zoom-pct`(`tabular-nums` 不抖动)并修 `100%` 按钮仅在真 100% 时高亮;check 0/0+vitest 183/183(+6)+phase3 170 PASS×3(+3)+截图×4 视觉终审 4/4 PASS | owner 截图报障「实际 50% 多却只见 100%+点加号暴跳+步长过大」→方案确认「选项A,开工」 |
 | 2026-11-15 | 0.8.29 | **MD 图片点击放大落地(spec-021)**:缩放模型从 ImageViewer 抽成**共享 ImageStage**(fit/actual+滚轮+拖动,ImageViewer 与新 Lightbox 同一模型,改一处两处同步——抽取式而非复制,重构行为由 phase3 既有守卫+新 actual-size 守卫钉死);Lightbox=App 根单槽暗面弹窗(新 token --lightbox-veil/surface/ink,两主题共用同一暗面=照片查看惯例);lightboxStore 两字段瞬态槽关即清零(零驻留);数据源=正文 img 已加载 data URL 零重读盘;文案全复用 viewer.* 词典零新键;全档 check 0/0+vitest 166/166(+3)+phase3 PASS×2(+6)+截图×5 视觉模型逐张 PASS | owner 需求(带截图)「点击图片后弹出一个图片窗口,在这个窗口里把图片放大来看」→方案呈报后「开工」 |
 | 2026-10-26 | 0.8.14 | **界面语言切换落地(spec-016,V1.5 §199)**:Settings 加 Language(English 默认/简体中文),切换即时生效+持久化(locale 入 appState.settings,旧文件自愈 en);字典纯模块+响应薄层(D1/D2)、后端报错展示期映射+源锚点守卫(D3)、托盘菜单 set_tray_language 原地重建(D4)、--font-ui 补微软雅黑(D5);全档 check 0/0+vitest 106/106(+6)+cargo 132/132(+1)+phase3 PASS(+4 语言守卫)+git 33/33(**顺手修两枚测试基建雷**:git-suite 实例 C 用的夹具 10-24 迁入仓库后被父仓罩住失了"非 Git"身份→改 %TEMP% 现造;acceptance-r3 仍指 debug exe→切 release,0.8.9 pdf-suite 同款)+recent 21/21+pdf 27/27+r3 8/8;安装包重打(两语言一包) | owner 2026-10-26 指令"做一个中文版",对齐六默认后拍板"按方案开工" |
