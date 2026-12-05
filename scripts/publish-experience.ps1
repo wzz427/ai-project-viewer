@@ -1,13 +1,23 @@
 # Publish a new version to the experience channel (SPEC-INFRA-001).
 # Usage:  powershell -File scripts\publish-experience.ps1 -Note "what changed"
+#         powershell -File scripts\publish-experience.ps1 -CheckOnly
+#           (source gate only: no build, no staging; exit 0 = a publish would
+#            be allowed right now, non-zero = it would be refused, and why)
 # Effect: builds the isolated experience exe and drops it + update.json
 #         into %LOCALAPPDATA%\AIProjectViewer\updates\. The owner's client
 #         lights up its Update button; nothing is disturbed until he clicks.
+# Before publishing: COMMIT everything that goes into the build (source
+#         tree + version bump); the source gate below refuses otherwise.
+#         Ledgers may follow after the publish.
 
-param([Parameter(Mandatory = $true)][string]$Note)
+param(
+    [string]$Note,
+    [switch]$CheckOnly
+)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+if (-not $Note -and -not $CheckOnly) { throw "missing -Note (one line on what changed)" }
 
 # Version tag comes from tauri.conf.json — bump it there before publishing
 # (owner 2026-10-09 scheme: one requirement owns a 0.x0 decade, e.g. all
@@ -16,6 +26,35 @@ $root = Split-Path -Parent $PSScriptRoot
 $conf = Get-Content (Join-Path $root "src-tauri\tauri.conf.json") -Raw | ConvertFrom-Json
 $version = $conf.version
 if (-not $version) { throw "no version in tauri.conf.json" }
+
+# Source gate (owner 2026-12-05): everything that goes into the build must
+# be COMMITTED before a publish. 0.7.18 was published from a working tree
+# whose scrollbar fix never reached git - that day's commit held only docs,
+# the version bump and this script - so the fix was lost and the scrollbar
+# came back two months later (lessons L54). The build reads the working
+# tree, so that is what is checked: modified, staged and new files alike,
+# build inputs only - docs are not checked, the ledgers record a publish
+# after it happened. A new build-input location goes into this list.
+$buildInputs = @("src", "src-tauri", "public", "index.html", "package.json",
+    "pnpm-lock.yaml", "vite.config.ts", "svelte.config.js", "tsconfig.json")
+$uncommitted = @(git -C $root status --porcelain -- $buildInputs)
+if ($LASTEXITCODE -ne 0) { throw "git status failed (exit $LASTEXITCODE)" }
+if ($uncommitted.Count -gt 0) {
+    # Seen 2026-12-05: git also lists a file whose only difference is its
+    # size (line endings rewritten by a tool) while `git diff <file>` comes
+    # out empty. `git add <file>` clears that: it refreshes git's cache and
+    # stages nothing.
+    throw ("uncommitted changes in build inputs - commit or revert them first, " +
+        "what is published must exist in git:`n" + ($uncommitted -join "`n") +
+        "`n(a listed file with an empty 'git diff' differs in line endings only: " +
+        "'git add' it, that stages nothing)")
+}
+$head = git -C $root rev-parse --short HEAD
+if ($CheckOnly) {
+    Write-Host "source gate: clean at commit $head (check only: not building, not publishing)."
+    return
+}
+Write-Host "source gate: clean, building from commit $head"
 
 # Owner isolation (2026-10-10 lesson): the experience build MUST NOT land
 # in target\release — that file is the dev/e2e binary. An exp-identifier
@@ -47,7 +86,7 @@ if (Test-Path $stagedJson) {
     }
 }
 if ($stagedV -eq $version) {
-    throw "version $version was already published — bump the version in src-tauri/tauri.conf.json (and package.json / Cargo.toml) before publishing."
+    throw "version $version was already published - bump the version in src-tauri/tauri.conf.json (and package.json / Cargo.toml) before publishing."
 }
 if ($stagedV) { Write-Host "staged version: $stagedV -> publishing $version" }
 

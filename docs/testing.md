@@ -27,6 +27,7 @@
 | Rust 单测 | `cd src-tauri && cargo test` |
 | 前端单测 | `npx vitest run` |
 | release 构建(GUI 测试用) | `pnpm tauri build --no-bundle` → `src-tauri/target/release/ai-project-viewer.exe` |
+| 发布体验版 | `powershell -File scripts\publish-experience.ps1 -Note "<English one-liner>"`;**先提交源码+版本号再跑**——脚本开头有源码闸,未提交的构建输入一律拒发(文档不查;2026-12-05 owner 拍「加」);只查不发布加 `-CheckOnly`(exit 0=现在可以发);实测账与边界见 §4「发布前源码闸」 |
 | e2e 解释器 | **conda pywork**:`C:\Users\wzzpk\.conda\envs\pywork\python.exe`(owner 指定;Playwright/reportlab/pypdf/psutil 已装) |
 | ⚠️ 网络前置 | npmjs 直连不通,仓库 `.npmrc` 已固定 npmmirror;cargo 走 crates.io 直连可通 |
 
@@ -349,6 +350,21 @@ AppliedDPI 120 / width=1536 模拟最大化)用于一切几何断言与宽屏场
 | 全档 | check 0/0+vitest **183/183**+phase3 **188 PASS×3 连跑**(+18:新守卫模块 `spec025_tabs.py`,独立三实例 3/10/30 个项目,套件末尾自动调用)+recent 21/21(含页签拖拽换位 6 条)+acceptance-r3 8/8+git-suite 33/33+update-watch 4/4+watcher-freeze-guard PASS(83 次采样 0 次无响应);视觉终审 **8/8 PASS**(双主题 × 3 签/10 签 × 全窗+顶带,逐张看图:等宽/省略号/图标右对齐/三条无滚动条/无重叠裁切)。两处失效测试基建同轮修复并**首次实跑通过**(acceptance-r3:迁移前旧路径+自起进程→仓内路径+aivlaunch;visual-check-014:旧标题精确匹配+退役主题名→main_window_of+paper/glacier,出图 8 张)。未跑:pdf-suite/cargo/benchmark(未触 PDF 域、Rust 零改动、全量基准须 owner 批) |
 | 实测边界 | 1280px 窗口、隔离实例:owner 现有 7 个项目名各签 160(名字区 87px 带 git 图标 / 107px 不带),**AgentCopernicus(98.6px)与 ListeningMaster(91.0px)显示省略号**,QuantTrading 加粗 80.8px 放得下;**第 8 个项目起**每签缩到 146px,QuantTrading 也开始省略号;10 签各 117px 不滚动;**16 签**(各 73.1px)仍不滚动且 + / Update 完整可见;**17 签起整条滚动**(Update 基本滚出视野,只露 3px;+ 仍露在右缘)——既有结构,未改 |
 | 版本 | 0.8.37 三处 bump(+Cargo.lock);updates=exp 0.8.37(staged 0.8.36→publishing;exe UTF-16 核 0.8.37 FOUND/0.8.36 absent;json 275B 无 BOM);发布即点亮实测:owner 运行中的 0.8.36 当场 Update 按钮转可用并带新 note(只读直连核对)。owner 验收路径:Update→自动重启→看顶栏:等宽、长名省略号、悬停两行提示、文件条下无滚动条且滚轮能左右滚;**悬停提示是系统原生提示,截图拍不到,须 owner 亲手看**。**owner 当日验收通过**(原话「已经更新了,就这样吧」;只读实核:安装目录 exe 版本串 0.8.37、0.8.36 absent,运行中实例 17:28 重启;同句定名字保持居中=spec-025 D8) |
+
+#### 发布前源码闸(2026-12-05,owner 拍「加」;工具改动,不随版本,未发版)
+
+| 档 | 结果 |
+|---|---|
+| 起因 | 0.7.18 的滚动条修复只存在于工作区、从未进 git(当天提交只有文档+版本号+发布脚本),两个月后原样回归(lessons L54)。闸=`publish-experience.ps1` 在构建之前查 `git status --porcelain -- <构建输入>`,非空即拒发并点名文件;构建输入=`src/ src-tauri/ public/ index.html package.json pnpm-lock.yaml vite.config.ts svelte.config.js tsconfig.json`(与 `aivlaunch._assert_fresh_build` 同一口径,多查整个 `src-tauri/` 与锁文件);**文档不查**——账本在发布之后记 |
+| T1 新增文件未提交 | `src/__gate_probe.txt` → 拒发(exit 1),提示点名 `?? src/__gate_probe.txt` |
+| T2 改动未暂存 | `tsconfig.json` 末尾加一行注释 → 拒发(exit 1),点名 ` M tsconfig.json`(=0.7.18 事故的形状) |
+| T3 已暂存未提交 | 同一改动 `git add` 之后 → 拒发(exit 1),点名 `M  tsconfig.json` |
+| T4 源码干净、文档脏 | 另一会话 18 个未提交的文档文件在场,`-CheckOnly` → 放行(exit 0,1.1s,不构建):「source gate: clean at commit 5e3bbe9」 |
+| T5 不带开关实跑 | 过闸 → 打印「building from commit 5e3bbe9」→ 完整构建(118s;target-exp 的 exe 18:04:15 新生成)→ 停在既有的同版本拒发(「version 0.8.37 was already published」)。**owner 的 updates 目录前后 md5 一致**(exe 44be972a…、json 21fe1b2b…),未发布、未打扰;owner 实例 PID 32380 不变 |
+| 误拦实测 | 收拾 T2/T3 时 `git checkout -- tsconfig.json` 把工作区换行符 LF→CRLF,改回 LF 后 git 因缓存的大小不一致把它列为已修改(`git diff` 为空),闸照着拒发(按设计:它读的就是 git 的状态清单);`git add tsconfig.json` 清掉且零暂存。处置办法已写进拒发提示(lessons L55) |
+| 解析与编码 | PS 5.1 解析器 0 错;新增行全 ASCII(lessons L2:无 BOM 的 .ps1 含非 ASCII 会被按 GBK 误读);顺手把同版本拒发提示里的长横线换成 ASCII(实跑时显示成「鈥?」) |
+| 必跑套件 | update-watch-suite **4/4 PASS**(§3 规矩:凡动发布脚本必跑;23s) |
+| 边界 | 闸只拦「改了没提交」,拦不住「没改」和「改错」(那两样靠行为守卫);只管体验渠道脚本,**正式安装包(手敲 `pnpm tauri build`)不经过它**;构建输入是白名单,新增构建输入位置要手动加进脚本 |
 
 ### 4.10 Phase 7 Git Review(2026-10-10,spec-007;全部通过)
 
