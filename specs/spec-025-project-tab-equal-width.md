@@ -83,6 +83,7 @@
 | D5 滚动条隐藏恢复 0.7.18 三处(html / 项目条 / 文件条)并补常驻守卫 | 那次修复只落文档未入库,两个月无人发现;补会红的守卫才防再漂(AGENTS「复述的事实会漂→补守卫」) | 只藏文件条(仅修 owner 截图里那一处) | 项目条与视口同属那次修复,只修一处是补丁 |
 | D6 文件页签行不等宽(owner 拍板 ③) | 文件名长短差异更大、出现频率更高,等宽会多截断或少放 | 文件行也等宽 | owner 选不动 |
 | D7 `.add` / `.update-btn` 各加 `flex-shrink: 0` | 收缩区里 + 的图标、Update 的文字不能跟着标签被挤 | 不加 | 默认 `flex-shrink: 1` 会把 + 压扁(效果图实测) |
+| D8 页签名字在名字区内**居中**(不改成贴头像左对齐) | 页签是 `<button>`,浏览器默认文字居中;名字区按内容收缩时看不出,等宽后名字区占满剩余空间才显形。与 owner 确认的效果图排法一致;2026-12-05 已把「居中 vs 贴头像左对齐」的真实截图对比呈 owner,原话「已经更新了,就这样吧」=保持现状。已知代价:头像到名字的间距随名字长短在 8–27px 间变化 | 贴头像左对齐(`.tab-name { text-align: left }` 一行) | owner 看过对比后选保持;**未经他点头不许再改** |
 
 **同一条依据已同步写进它管的那段代码的头注释。**
 
@@ -103,8 +104,8 @@
 | R6 | V7 | `spec025_file_tabs_unchanged` | 3 项目实例预置 14 个长名文件页签 | ✓ max-width 160/flex-shrink 0/省略号/title=相对路径 |
 | R7 | V8 | `spec025_scrollbars_hidden` / `spec025_file_strip_wheel_scrolls` / `spec025_overflow_tabs_equal_at_content_floor` / `spec025_project_strip_wheel_scrolls` | 同上;30 项目实例 | ✓ html/项目条/文件条均 none;文件条高 28;可信滚轮 0→200→0;30 签各 73px 后整条滚动、滚轮可滚 |
 | R8 | V9 | `spec025_wheel_not_hijacked` | 同上两实例 | ✓ 不可滚/已到头/横手势三态均不拦截 |
-| R1–R7 | V10 | `AIV_SPEC025_SHOTS=<目录>` 下单跑 spec025_tabs.py 出 8 图(paper/glacier × 3 签/10 签 × 全窗+顶带),视觉模型逐张终审 | 同上 | ✓ **8/8 PASS**(2026-12-05 逐张看图:等宽/省略号/图标右对齐/三条无滚动条/无重叠裁切均成立)。备注:名字在名字区内**居中**——与 owner 确认的效果图排法一致,头像到名字的间距随名字长短在 8–27px 间变化;「改为贴头像左对齐」只差一行样式(`.tab-name { text-align: left }`),对比图已呈 owner 定 |
-| R1–R7 | V11 | owner 升级 0.8.37 亲验 | owner 真实项目 | 待 owner |
+| R1–R7 | V10 | `AIV_SPEC025_SHOTS=<目录>` 下单跑 spec025_tabs.py 出 8 图(paper/glacier × 3 签/10 签 × 全窗+顶带),视觉模型逐张终审 | 同上 | ✓ **8/8 PASS**(2026-12-05 逐张看图:等宽/省略号/图标右对齐/三条无滚动条/无重叠裁切均成立)。备注:名字在名字区内**居中**——与 owner 确认的效果图排法一致,头像到名字的间距随名字长短在 8–27px 间变化;「改为贴头像左对齐」只差一行样式(`.tab-name { text-align: left }`),对比图已呈 owner,2026-12-05 定:保持居中(见 D8) |
+| R1–R7 | V11 | owner 升级 0.8.37 亲验 | owner 真实项目 | ✓ **owner 验收通过**(2026-12-05 原话「已经更新了,就这样吧」;只读实核:安装目录 exe 版本串 0.8.37、0.8.36 absent) |
 
 ## 六、变更与验收记录
 
@@ -113,3 +114,4 @@
 | 2026-12-05 | Pre-Draft → Draft → Ready → InDev:owner 原话「页间宽度按 160px,其他的按你的推荐,开工吧」;Draft→Ready 自核:R/V 与需求原话三条逐条对上(R1↔需求 1、R2↔需求 2、R3↔需求 3;R4–R8 为已确认的推荐项与配套),决策表 D1–D7 齐,无疑问挂账 | 本页 |
 | 2026-12-05 | **施工毕,未发版(压缩停点)**。代码:`ProjectTabs.svelte`(等宽 160/骨架下限/省略号/图标右对齐/title=名称⏎路径/藏滚动条/滚轮横滚)、`FileTabs.svelte`(藏滚动条/滚轮横滚)、`UpdateButton.svelte`(不收缩)、新 `services/tabStripScroll.ts`、`app.css`(html 藏滚动条);版本三处已 bump 0.8.37(+Cargo.lock)。守卫:新 `scripts/e2e/spec025_tabs.py` 18 条并挂进 phase3 末尾;`aivlaunch.main_window_of`(按 pid+标题前缀找真主窗,L42)。**顺手修三件**:①守卫照出「未激活项目页签启动后无 git 图标」——`gitStore.projectGitState` 新建对象后原样返回,而 `$state` 仓读回的是代理,二者永不相等→`fetchInto` 的身份核对把每个项目**第一次**取数丢弃(只有激活项目靠切入时的二次取数恢复);磁盘核对 owner 的 MyProxy(3 处)/WordsStudy(116 处)有未提交改动却不显示 ●;修=新建后从仓读回;对照:守卫修前不过、修后 PASS;②本轮自己引入又当场改掉:`min-width: 0` 让 30 签压到 39px,改显式骨架下限 73px(见 D2);③两个失效测试脚本修复:`acceptance-r3.py` 指向迁移前旧路径且自起进程(改仓内路径+走 aivlaunch.launch)、`visual-check-014.py` 按旧标题精确匹配且用已退役主题名 light/dark(改 main_window_of + paper/glacier)。另:`debugHook` 快照新增每项目 git 状态(status/error/loading)。 | 已跑:check 0/0、`spec025_tabs.py` 单跑 18/18 PASS。**未跑**:vitest 复跑(gitStore 改动前 183/183)、phase3 ×3、recent-suite、acceptance-r3、git-suite、update-watch-suite、watcher-freeze-guard、visual-check-014、截图终审。**未做**:发 0.8.37、testing/architecture/lessons/V1.5 记账、提交与备份推送之外的收口。清单=docs/wrap-todo.md |
 | 2026-12-05 | **InDev → InTest:全档绿 + 视觉终审 → 0.8.37 已发体验渠道**(owner 说「继续」后照 wrap-todo 清单 1→9 收口)。全档=check 0/0、vitest 183/183、phase3 **188 PASS×3 连跑**、recent 21/21、acceptance-r3 8/8(修复后首跑通过)、git-suite 33/33、update-watch 4/4、watcher-freeze-guard PASS(83 次采样 0 次无响应)、visual-check-014 出图 8 张(修复后首跑通过);未跑 pdf-suite/cargo/benchmark(未触其域、Rust 零改动、须 owner 批)。视觉终审 8/8 PASS(V10)。发布核对:exe UTF-16 含 0.8.37、不含 0.8.36;update.json 275B 无 BOM;owner 运行中的 0.8.36 Update 按钮当场点亮(只读直连核对)。**补测边界**(1280px 窗口,隔离实例):owner 现有 7 签各 160,AgentCopernicus 与 ListeningMaster 省略号;第 8 签起每签 146px、QuantTrading 也开始省略号;16 签(各 73.1px)不滚动;17 签起整条滚动(Update 基本滚出视野,+ 仍可见)。**待 owner**:V11 亲验(悬停提示须亲手看);定一件事——名字居中(现发)还是贴头像左对齐(对比图 `%TEMP%\aiv-p025-names\tab-name-centered-vs-left.png`);旧问题——发布脚本要不要加「源码有未提交改动就拒发」的闸 | 测试账=docs/testing.md §4 0.8.37 行;教训=lessons L52–L54 |
+| 2026-12-05 | **InTest → Done:owner 验收通过**(原话「已经更新了,就这样吧」)。只读实核:安装目录 exe 版本串 0.8.37(0.8.36 absent),运行中实例 17:28 重启。同句定 D8(名字保持居中),`.tab-name` 头注释写明「居中是有意的」;对比图目录已清理。**不属本 SPEC 的遗留**:发布脚本要不要加「源码有未提交改动就拒发」的闸,仍待 owner 定(出处 docs/handoff.md §一、lessons L54) | 验收记录=本行;INDEX 同步 Done |

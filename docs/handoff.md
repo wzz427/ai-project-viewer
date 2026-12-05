@@ -28,12 +28,12 @@
 
 ## 一、现在在哪(最新在上)
 
-### 2026-12-05 · 0.8.37 项目页签等宽已发,等 owner 验收(spec-025 InTest)
+### 2026-12-05 · 0.8.37 项目页签等宽已验收通过(spec-025 → Done)
 
 - owner 截图需求(标签等宽/超长省略号/悬停显示完整名称)→ 方案呈报 → owner 拍板「页间宽度按 160px,其他的按你的推荐,开工吧」(=状态图标右对齐 / 文件页签行不动 / 文件条藏滚动条+滚轮横滚)。
 - 已交付:项目页签等宽 160 + 骨架下限 73px + 省略号 + 图标右对齐 + 悬停提示=名称⏎路径;两条标签条 `scrollbar-width: none` + 滚轮横滚(0.7.18 那次从未入库的三处一并恢复并补常驻守卫);新守卫模块 `scripts/e2e/spec025_tabs.py` 18 条挂 phase3 末尾。顺手修两件:①「未激活过的项目页签启动后不显示 git 图标」(`gitStore.projectGitState` 把新建对象原样返回,而状态仓读回的是代理,身份核对丢弃每个项目第一次 git 取数;owner 的 WordsStudy 116 处 / MyProxy 3 处未提交改动此前不显示 ●);②两个失效测试脚本(`acceptance-r3` 迁移前旧路径、`visual-check-014` 旧标题与退役主题名)修复并实跑通过。
-- 全档:check 0/0+vitest 183/183+phase3 **188 PASS×3 连跑**(+18)+recent 21/21+acceptance-r3 8/8+git-suite 33/33+update-watch 4/4+watcher-freeze-guard PASS+视觉终审 8/8 PASS;**0.8.37 已发体验渠道**(exe 版本串与更新说明均核对;owner 运行中的客户端 Update 按钮已点亮)。
-- **下一步从哪接**:等 owner 验收(等宽/长名省略号/悬停两行提示——悬停提示是系统原生提示,须他亲手看)。**他还要定两件**:①名字居中(现发,与效果图一致)还是贴头像左对齐(只差 `.tab-name { text-align: left }` 一行,对比图在 `%TEMP%\aiv-p025-names\tab-name-centered-vs-left.png`,定完清理该目录);②发布脚本要不要加「源码有未提交改动就拒发」的闸(0.7.18 事故的根)。验收通过 → INDEX 该行 InTest→Done。
+- 全档:check 0/0+vitest 183/183+phase3 **188 PASS×3 连跑**(+18)+recent 21/21+acceptance-r3 8/8+git-suite 33/33+update-watch 4/4+watcher-freeze-guard PASS+视觉终审 8/8 PASS;**0.8.37 已发并经 owner 当日验收通过(原话「已经更新了,就这样吧」;安装目录 exe 版本串实核 0.8.37)**,无属本 SPEC 的遗留项。
+- **下一步从哪接**:无挂起开发,等 owner 下一次使用反馈或新需求。owner 同句已定:页签名字**保持居中**(看过「居中 vs 贴头像左对齐」真实截图对比后不改;spec-025 D8,`.tab-name` 头注释已写明——**未经他点头别改成左对齐**)。**仍待他定的一件旧问题**(不属本 SPEC):发布脚本要不要加「源码有未提交改动就拒发」的闸(0.7.18「文档写了已修、样式没进仓库」事故的根,lessons L54)——他回复前不动 `scripts/publish-experience.ps1`。
 - **坑**:①套件之间会互清本仓库的测试进程,只能串行;②再动 `src/` 必须先 `pnpm tauri build --no-bundle`;③vitest 里 `$state` 不走代理,身份类 bug 单测永远绿,只有真实实例看得见(lessons L52);④flex 项 `min-width: 0` 不是下限(lessons L53);⑤页签是 `<button>`,浏览器默认文字居中——名字区一占满就显形,改对齐要显式写。
 - 去哪看全文:`specs/spec-025-project-tab-equal-width.md`(§四 决策表、§五 矩阵、§六 记录)+ `docs/testing.md` §4 0.8.37 行。
 

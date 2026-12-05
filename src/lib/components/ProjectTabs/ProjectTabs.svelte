@@ -298,7 +298,12 @@
      the status icon sits at the right edge (owner pick ②) and a name that
      does not fit ends in an ellipsis instead of widening the tab. The full
      name stays in the tab's hover tooltip. min-width: 0 is what lets a flex
-     item shrink below its text — without it the tab could never narrow. */
+     item shrink below its text — without it the tab could never narrow.
+     The name text is CENTERED in that room on purpose (a <button> centers
+     its text by default; this only showed once the name box stopped
+     shrinking to its content). On 2026-12-05 the owner saw it side by side
+     with a left-aligned-by-the-avatar variant and kept it as is (spec-025
+     D8) — do not "fix" it to text-align: left without his say-so. */
   .tab-name {
     flex: 1 1 auto;
     min-width: 0;

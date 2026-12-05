@@ -339,7 +339,7 @@ AppliedDPI 120 / width=1536 模拟最大化)用于一切几何断言与宽屏场
 | 全档 | check 0/0+vitest **183/183**(+6 `imageZoom.test.ts`)+phase3 **170 PASS×3 连跑**(+3:2320×1682 大图 `image_file_viewer_fit_scale_and_step`/`image_file_viewer_fit_scale_tracks_resize`/`md_lightbox_fit_scale_and_step`;既有 `md_lightbox_zoom_grows_past_stage` 点击次 7→10 适配 1.15 步长;首跑照出测试脚本手写 `.tree-row` 误用现改 `tree_row()` 即绿,零产品改动);视觉终审 **4/4 PASS**(offscreen 实拍 paper Fit 41%/paper + 48%/glacier 100%/lightbox Fit 43%);cargo/git-suite/freeze/update-watch/pdf 免跑(Rust 零改动/未触其域) |
 | 版本 | 0.8.36 三处 bump(+Cargo.lock);updates=exp 0.8.36(staged 0.8.35→publishing;exe UTF-16 核 0.8.36 FOUND/0.8.35 absent;json 175B 无 BOM);owner 验收路径:Update→自动重启→重开 2320×1682 图:工具栏 `+`/`−` 右侧常显真实比例(~50% 多)、点 `+` 平滑涨 15%、点 `−` 正常缩小、点 `100%` 回到原尺寸且仅 100% 时亮,MD 点图弹窗同效 |
 
-#### 0.8.37 项目页签等宽与标签条滚动(2026-12-05,owner 截图需求「我想把顶部标签栏改成等宽样式…」,spec-025;已发体验渠道待验收)
+#### 0.8.37 项目页签等宽与标签条滚动(2026-12-05,owner 截图需求「我想把顶部标签栏改成等宽样式…」,spec-025;已发体验渠道,owner 当日验收通过)
 
 | 档 | 结果 |
 |---|---|
@@ -348,7 +348,7 @@ AppliedDPI 120 / width=1536 模拟最大化)用于一切几何断言与宽屏场
 | 顺手修 | **未激活过的项目页签启动后无 git 图标**:`gitStore.projectGitState` 新建对象后原样返回,而 `$state` 仓读回的是代理→`fetchInto` 的身份核对丢弃每个项目**第一次**取数(只有激活项目靠切入时的二次取数恢复);修=新建后从仓读回。磁盘核对 owner 的 MyProxy(3 处)/WordsStudy(116 处)未提交改动此前不显示 ●;守卫 `git_indicator_lands_without_activation` 修前不过、修后 PASS。诊断绕路:先用 vitest「证伪」了正确假设——vitest 里 `$state` 不走代理,这类 bug 单测永远绿(lessons L52);最终靠 `debugHook` 快照新增每项目 git 状态、读真实实例定案 |
 | 全档 | check 0/0+vitest **183/183**+phase3 **188 PASS×3 连跑**(+18:新守卫模块 `spec025_tabs.py`,独立三实例 3/10/30 个项目,套件末尾自动调用)+recent 21/21(含页签拖拽换位 6 条)+acceptance-r3 8/8+git-suite 33/33+update-watch 4/4+watcher-freeze-guard PASS(83 次采样 0 次无响应);视觉终审 **8/8 PASS**(双主题 × 3 签/10 签 × 全窗+顶带,逐张看图:等宽/省略号/图标右对齐/三条无滚动条/无重叠裁切)。两处失效测试基建同轮修复并**首次实跑通过**(acceptance-r3:迁移前旧路径+自起进程→仓内路径+aivlaunch;visual-check-014:旧标题精确匹配+退役主题名→main_window_of+paper/glacier,出图 8 张)。未跑:pdf-suite/cargo/benchmark(未触 PDF 域、Rust 零改动、全量基准须 owner 批) |
 | 实测边界 | 1280px 窗口、隔离实例:owner 现有 7 个项目名各签 160(名字区 87px 带 git 图标 / 107px 不带),**AgentCopernicus(98.6px)与 ListeningMaster(91.0px)显示省略号**,QuantTrading 加粗 80.8px 放得下;**第 8 个项目起**每签缩到 146px,QuantTrading 也开始省略号;10 签各 117px 不滚动;**16 签**(各 73.1px)仍不滚动且 + / Update 完整可见;**17 签起整条滚动**(Update 基本滚出视野,只露 3px;+ 仍露在右缘)——既有结构,未改 |
-| 版本 | 0.8.37 三处 bump(+Cargo.lock);updates=exp 0.8.37(staged 0.8.36→publishing;exe UTF-16 核 0.8.37 FOUND/0.8.36 absent;json 275B 无 BOM);发布即点亮实测:owner 运行中的 0.8.36 当场 Update 按钮转可用并带新 note(只读直连核对)。owner 验收路径:Update→自动重启→看顶栏:等宽、长名省略号、悬停两行提示、文件条下无滚动条且滚轮能左右滚;**悬停提示是系统原生提示,截图拍不到,须 owner 亲手看** |
+| 版本 | 0.8.37 三处 bump(+Cargo.lock);updates=exp 0.8.37(staged 0.8.36→publishing;exe UTF-16 核 0.8.37 FOUND/0.8.36 absent;json 275B 无 BOM);发布即点亮实测:owner 运行中的 0.8.36 当场 Update 按钮转可用并带新 note(只读直连核对)。owner 验收路径:Update→自动重启→看顶栏:等宽、长名省略号、悬停两行提示、文件条下无滚动条且滚轮能左右滚;**悬停提示是系统原生提示,截图拍不到,须 owner 亲手看**。**owner 当日验收通过**(原话「已经更新了,就这样吧」;只读实核:安装目录 exe 版本串 0.8.37、0.8.36 absent,运行中实例 17:28 重启;同句定名字保持居中=spec-025 D8) |
 
 ### 4.10 Phase 7 Git Review(2026-10-10,spec-007;全部通过)
 
