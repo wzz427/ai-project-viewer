@@ -9,6 +9,7 @@
 import { tabsState } from "$lib/stores/tabsStore.svelte";
 import { projectState } from "$lib/stores/projectStore.svelte";
 import { diagnostics } from "$lib/stores/diagnosticsStore.svelte";
+import { gitState } from "$lib/stores/gitStore.svelte";
 
 interface AivDebug {
   snapshot: () => Record<string, unknown>;
@@ -34,6 +35,19 @@ export function installDebugHook(): void {
           sidebarMode: p.sidebarMode,
         })),
         tabs,
+        // Per-project git snapshot STATUS only (2026-12-05, spec-025 round:
+        // a tab's ●/✓ icon was missing with no way to ask the store why) —
+        // the snapshot bodies (up to thousands of entries) stay out.
+        git: Object.fromEntries(
+          Object.entries(gitState.byRoot).map(([root, st]) => [
+            root,
+            {
+              status: st.snapshot?.status ?? null,
+              error: st.snapshot?.error ?? null,
+              loading: st.loading,
+            },
+          ]),
+        ),
         dom: {
           viewerRel:
             document

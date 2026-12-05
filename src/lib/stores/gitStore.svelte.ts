@@ -173,8 +173,17 @@ function startFetch(rootPath: string): Promise<void> {
 function projectGitState(rootPath: string): ProjectGitState {
   let st = gitState.byRoot[rootPath];
   if (!st) {
-    st = { snapshot: null, loading: false, marks: new Map() };
-    gitState.byRoot[rootPath] = st;
+    const created: ProjectGitState = { snapshot: null, loading: false, marks: new Map() };
+    gitState.byRoot[rootPath] = created;
+    // Read it BACK. The $state store hands out a reactive proxy, and the
+    // plain object just built is never identical to it — so returning
+    // `created` made fetchInto's identity check (L-f5) throw away the
+    // FIRST result of every project. Only the active one recovered (its
+    // switch-in refresh ran a second fetch); every other tab stayed
+    // icon-less until clicked — the owner's WordsStudy tab showed no ● for
+    // 116 uncommitted changes (spec-025 round, 2026-12-05). vitest cannot
+    // catch this: its `$state` does not proxy, so the same object comes back.
+    st = gitState.byRoot[rootPath] ?? created;
   }
   return st;
 }

@@ -16,6 +16,7 @@ import zlib
 from playwright.sync_api import sync_playwright
 
 import aivlaunch
+import spec025_tabs
 
 EXE = os.path.join(os.path.dirname(__file__), "..", "..",
                    "src-tauri", "target", "release", "ai-project-viewer.exe")
@@ -2817,6 +2818,14 @@ with sync_playwright() as p:
     check("spec023_dom_title_carries_version",
           page.title() == want_title,
           f"dom={page.title()!r} want={want_title!r}")
+
+# --- spec-025 (owner 2026-12-05): equal-width project tabs, hidden strip
+# scrollbars, a wheel scrolls a strip sideways. spec025_tabs.py launches its
+# own instances with their own state files — the instance above must keep
+# its exact tab set for every guard before this line. `check` is shared, so
+# the counts merge into one verdict.
+aivlaunch.kill_tree(proc)  # main instance done; its atexit _cleanup is a no-op now
+spec025_tabs.run(check)
 
 print(json.dumps(results, indent=1, ensure_ascii=False))
 print("VERDICT:", "PASS" if not FAIL else f"FAIL ({len(FAIL)}): {FAIL}")

@@ -10,8 +10,6 @@ view is this repo itself (read-only verbs only: tree list, file read,
 git status/diff machinery is not triggered beyond panel render).
 """
 import atexit
-import ctypes
-from ctypes import wintypes as wt
 import os
 import time
 
@@ -25,14 +23,10 @@ PROJECT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 STATE = os.path.join(os.environ["TEMP"], "aiv-p14visual.json")
 CDP = 9271
 OUT = os.path.join(os.environ["TEMP"], "aiv-014-shots")
-TITLE = "AI Project Viewer"
 
 os.makedirs(OUT, exist_ok=True)
 
 proc = aivlaunch.launch(os.path.abspath(EXE), PROJECT, STATE, CDP)
-
-_USER32 = ctypes.windll.user32
-_WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
 
 
 def _cleanup():
@@ -41,31 +35,11 @@ def _cleanup():
 
 atexit.register(_cleanup)
 
-
-def hwnd_by_title(timeout_s=15):
-    """(pid, title) enum WITHOUT a visibility filter — under AIV_HIDDEN the
-    main window exists but IsWindowVisible is False (L42)."""
-    deadline = time.time() + timeout_s
-    while time.time() < deadline:
-        hits = []
-
-        def cb(hwnd, _):
-            buf = ctypes.create_unicode_buffer(64)
-            _USER32.GetWindowTextW(hwnd, buf, 64)
-            owner = wt.DWORD()
-            _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-            if owner.value == proc.pid and buf.value == TITLE:
-                hits.append(hwnd)
-            return True
-
-        _USER32.EnumWindows(_WNDENUMPROC(cb), 0)
-        if hits:
-            return hits[0]
-        time.sleep(0.2)
-    return 0
-
-
-hwnd = hwnd_by_title()
+# The REAL main window by (pid, title prefix) — until 2026-12-05 this script
+# exact-matched the title "AI Project Viewer", which stopped matching when
+# 0.8.34 put the version into the native title: hwnd stayed 0, the park was
+# skipped and every shot came from a hidden (timer-frozen) window.
+hwnd = aivlaunch.main_window_of(proc.pid)
 if hwnd:
     aivlaunch.park_offscreen(hwnd)  # shows off-screen, no activate
 
@@ -110,13 +84,13 @@ with sync_playwright() as p:
         page.click('.header-tab:has-text("Files")')
         time.sleep(0.5)
 
-    # --- light theme (default via fresh state is system; force light) ---
-    set_theme("light")
+    # --- paper theme (the default since the 0.8.1 theme pack) ---
+    set_theme("paper")
 
     # Files view: markdown doc open (viewer + toolbar + tab strip).
     expand("docs")
     open_file("how-to-report.md")
-    shot("01-light-files-md")
+    shot("01-paper-files-md")
 
     # Tab strip variety: json + code + image icons.
     open_file("package.json")
@@ -125,7 +99,7 @@ with sync_playwright() as p:
     open_file("aivlaunch.py")
     expand("public")
     open_file("favicon.png")
-    shot("02-light-tabs-mixed")
+    shot("02-paper-tabs-mixed")
 
     # 0.7.16 guard: a CLAMPED tab (long file name hits the 160px max-width)
     # must never crush the close button — live-measured on the owner's
@@ -139,33 +113,33 @@ with sync_playwright() as p:
     print("close-svg boxes:", boxes, "CRUSHED" if crushed else "OK")
     if crushed:
         raise SystemExit("close icon crushed on clamped tabs — FAIL")
-    shot("03-light-long-name-tab")
+    shot("03-paper-long-name-tab")
 
     # Git panel: branch icon, pill badge, sections, entries.
     page.locator('.sidebar-header .header-tab', has_text="Git").first.click()
     time.sleep(1.5)
-    shot("03-light-git-panel")
+    shot("03-paper-git-panel")
 
     # Context menu = floating overlay surface.
     page.locator('.sidebar-header .header-tab', has_text="Files").first.click()
     time.sleep(0.3)
     page.locator(".file-tree .row", has=page.locator(".name", has_text="docs")).first.click(button="right")
     time.sleep(0.4)
-    shot("04-light-context-menu")
+    shot("04-paper-context-menu")
     page.keyboard.press("Escape")
     page.mouse.click(10, 300)
 
-    # --- dark theme ---
-    set_theme("dark")
-    shot("05-dark-files-md")
+    # --- glacier theme ---
+    set_theme("glacier")
+    shot("05-glacier-files-md")
     page.locator('.sidebar-header .header-tab', has_text="Git").first.click()
     time.sleep(0.8)
-    shot("06-dark-git-panel")
+    shot("06-glacier-git-panel")
     page.locator('.sidebar-header .header-tab', has_text="Files").first.click()
     time.sleep(0.3)
 
-    # Selected-tree-row tint + active file tab, dark.
+    # Selected-tree-row tint + active file tab, glacier.
     open_file("how-to-report.md")
-    shot("07-dark-selected-row")
+    shot("07-glacier-selected-row")
 
 print("DONE ->", OUT)

@@ -17,6 +17,7 @@
     type RuntimeTab,
   } from "$lib/stores/tabsStore.svelte";
   import { fileNameOf, iconFamilyOf } from "$lib/services/viewerType";
+  import { wheelScrollsX } from "$lib/services/tabStripScroll";
   import { t } from "$lib/i18n/t.svelte";
   import Icon, { FILE_ICONS } from "$lib/components/Icon.svelte";
   import TabContextMenu from "./TabContextMenu.svelte";
@@ -116,6 +117,7 @@
     ondragover={overBar}
     ondragleave={() => (bandDrop = false)}
     ondrop={dropBar}
+    onwheel={wheelScrollsX}
   >
     {#each tabs as t (t.relativePath)}
       <div
@@ -178,6 +180,11 @@
     overflow-x: auto;
     flex-shrink: 0;
     min-height: 28px;
+    /* No scrollbar (0.7.18 fix, restored by spec-025 D5; the scrollbar
+       showed up again under this strip in the owner's 2026-12-05
+       screenshot). Overflowing tabs stay reachable: wheel via
+       wheelScrollsX, Shift+wheel, trackpads, scrollIntoView. */
+    scrollbar-width: none;
   }
 
   .file-tab {

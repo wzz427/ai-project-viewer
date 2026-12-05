@@ -2,10 +2,9 @@
 """Round-3 acceptance fixes regression (owner 2026-10-02, four items).
 1 update button at far right of the top bar; 2 pdf text selection via
 text layer; 3 task-list cursor/pointer-events; 4 right-click Copy.
-Run: conda pywork python %TEMP%\\aiv-r3-fix-test.py
+Run: pywork python scripts\\e2e\\acceptance-r3.py
 """
 import os
-import subprocess
 import sys
 import time
 
@@ -13,7 +12,9 @@ from playwright.sync_api import sync_playwright
 
 import aivlaunch
 
-EXE = os.path.expandvars(r"C:\Users\wzzpk\Desktop\PyProjects\VibeCoding\ProjectViewer\src-tauri\target\release\ai-project-viewer.exe")
+EXE = os.path.abspath(os.path.join(  # in-repo build tree (was a pre-migration absolute path)
+    os.path.dirname(__file__), "..", "..",
+    "src-tauri", "target", "release", "ai-project-viewer.exe"))
 PROJECT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "AIV-TestProject")  # in-repo fixture (owner 2026-10-24)
 STATE = os.path.expandvars(r"%TEMP%\aiv-r3-state.json")
 CDP = 9231
@@ -27,23 +28,11 @@ def check(name, cond, detail=""):
     print(("PASS " if cond else "FAIL ") + name + (f"  [{detail}]" if detail and not cond else ""))
 
 
-def kill_all():
-    # Owner isolation (aivlaunch): this repo's build tree only.
-    aivlaunch.kill_strays()
-
-
 def main():
-    if os.path.exists(STATE):
-        os.remove(STATE)
-
-    kill_all()
-    env = {**os.environ, "AIV_HIDDEN": "1", "AIV_TEST_PROJECT": PROJECT,
-           "AIV_STATE_FILE": STATE,
-           "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={CDP}"}
-    proc = subprocess.Popen([EXE], env=env, stdout=open(DEBUG, "ab"),
-                            stderr=subprocess.STDOUT)
-    # NOTE: this older script still launches via its own Popen; process
-    # termination at the end goes through aivlaunch.kill_tree (PID-scoped).
+    # Standard launcher (fresh state file, repo-tree straggler sweep, dev
+    # binary + fresh-build asserts) — the hand-rolled env/Popen it replaced
+    # skipped all of those.
+    proc = aivlaunch.launch(EXE, PROJECT, STATE, CDP, stdout=open(DEBUG, "ab"))
     with sync_playwright() as pw:
         for _ in range(60):
             try:

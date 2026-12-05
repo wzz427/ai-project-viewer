@@ -10,6 +10,7 @@
   import { gitDirtyOf } from "$lib/stores/gitStore.svelte";
   import { recentState } from "$lib/stores/recentStore.svelte";
   import { avatarColorOf, avatarInitialOf } from "$lib/services/avatarColor";
+  import { wheelScrollsX } from "$lib/services/tabStripScroll";
   import Icon from "$lib/components/Icon.svelte";
   import { t } from "$lib/i18n/t.svelte";
   import ProjectContextMenu from "$lib/components/ContextMenu/ProjectContextMenu.svelte";
@@ -116,7 +117,10 @@
 
 <!-- spec-014 R1: the project bar is the APP-LEVEL chrome band (40px,
      bottom accent bar, avatar-badged tabs) — deliberately orthogonal to
-     the browser-style file tab strip below it (28px, top hairline). -->
+     the browser-style file tab strip below it (28px, top hairline).
+     spec-025: every tab is the same width; a name that does not fit is
+     ellipsized, so the hover tooltip leads with the FULL name over the
+     root path (D3 — before this the tooltip was the path alone). -->
 <div
   class="project-tabs"
   class:band-drop={bandDrop}
@@ -125,6 +129,7 @@
   ondragover={overBar}
   ondragleave={() => (bandDrop = false)}
   ondrop={dropBar}
+  onwheel={wheelScrollsX}
 >
   {#each projectState.tabs as tab (tab.id)}
     <button
@@ -134,7 +139,7 @@
       class:drop-after={dropAt?.id === tab.id && dropAt.pos === "after"}
       onclick={() => activateProject(tab.id)}
       oncontextmenu={(e) => openMenu(tab, e)}
-      title={tab.rootPath}
+      title={`${tab.name}\n${tab.rootPath}`}
       draggable="true"
       ondragstart={(e) => onDragStart(e, tab)}
       ondragenter={(e) => onDragOver(e, tab)}
@@ -185,6 +190,13 @@
 
 <style>
   .project-tabs {
+    /* Tab chrome metrics — the one place they live. The tab's width floor
+       below is computed from them (spec-025 D2), so changing a padding or
+       the avatar size moves the floor with it. */
+    --tab-pad: 12px;
+    --tab-gap: 8px;
+    --tab-avatar: 20px;
+    --tab-icon: 12px; /* the git-state icon: matches <Icon size={12}> */
     display: flex;
     align-items: stretch;
     height: 40px;
@@ -192,13 +204,37 @@
     background: var(--bg);
     overflow-x: auto;
     flex-shrink: 0;
+    /* No scrollbar on either tab strip (0.7.18 fix, restored by spec-025
+       D5 — that fix shipped from an uncommitted tree and never reached
+       git). Scrolling still works: wheel via wheelScrollsX, Shift+wheel,
+       trackpads, scrollIntoView. */
+    scrollbar-width: none;
   }
 
+  /* Equal-width tabs (spec-025 D1, owner 2026-12-05: one width for every
+     project tab, 160px — holds "QuantTrading" bold). One flex-basis plus
+     the same shrink factor for every tab: with room to spare each is
+     exactly 160; when the strip runs short they all give up the same
+     number of pixels and stay equal.
+
+     The floor is explicit (D2), for two measured reasons: a flex item's
+     automatic minimum is its content — the unellipsized name — which
+     would stop a long name from ever narrowing; and a plain min-width: 0
+     is no floor at all — 30 tabs squeezed to 39px each, narrower than
+     their own avatar. The floor is the chrome (padding + separator +
+     avatar + gaps + status icon), the same for every tab so they stay
+     equal; past it the strip scrolls. Overflow is still kept as late as
+     possible: once the strip scrolls, + and Update scroll away with it. */
   .tab {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 0 12px;
+    gap: var(--tab-gap);
+    padding: 0 var(--tab-pad);
+    flex: 0 1 160px;
+    min-width: calc(
+      2 * var(--tab-pad) + 1px + var(--tab-avatar) +
+      2 * var(--tab-gap) + var(--tab-icon)
+    );
     border-right: 1px solid var(--project-sep);
     color: var(--project-fg);
     white-space: nowrap;
@@ -248,7 +284,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 20px;
+    width: var(--tab-avatar);
     height: 20px;
     border-radius: 6px;
     background: color-mix(in srgb, var(--avatar) 15%, transparent);
@@ -258,10 +294,16 @@
     flex-shrink: 0;
   }
 
+  /* The name takes all the room the fixed tab width leaves (flex: 1), so
+     the status icon sits at the right edge (owner pick ②) and a name that
+     does not fit ends in an ellipsis instead of widening the tab. The full
+     name stays in the tab's hover tooltip. min-width: 0 is what lets a flex
+     item shrink below its text — without it the tab could never narrow. */
   .tab-name {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 180px;
   }
 
   .git-state {
@@ -278,9 +320,12 @@
     color: var(--text-muted);
   }
 
+  /* flex-shrink: 0 (spec-025 D7) — when the tabs squeeze, + must not
+     squeeze with them (its icon would be crushed flat). */
   .add {
     display: inline-flex;
     align-items: center;
+    flex-shrink: 0;
     padding: 0 10px;
     color: var(--text-muted);
     transition:

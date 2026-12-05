@@ -78,6 +78,38 @@ def window_of(pid, timeout_s=12):
     return 0
 
 
+def main_window_of(pid, timeout_s=15):
+    """The pid's REAL main window: title prefix "AI Project Viewer" (the
+    native title has carried the version since 0.8.34), no visibility
+    filter — under AIV_HIDDEN the main window is never shown, and
+    window_of's visible-first match is the single-instance sentinel
+    (`…-siw`, lessons L42). Ties on the prefix (sentinel, IME helpers) go
+    to the largest client rect. Returns 0 on timeout. Added for spec-025
+    (2026-12-05); the older suites still call window_of and are unchanged."""
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        hits = []
+
+        def cb(hwnd, _):
+            owner = wt.DWORD()
+            _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == pid:
+                buf = ctypes.create_unicode_buffer(256)
+                _USER32.GetWindowTextW(hwnd, buf, 256)
+                if buf.value.startswith("AI Project Viewer"):
+                    rc = wt.RECT()
+                    _USER32.GetClientRect(hwnd, ctypes.byref(rc))
+                    hits.append(((rc.right - rc.left) * (rc.bottom - rc.top),
+                                 hwnd))
+            return True
+
+        _USER32.EnumWindows(_WNDENUMPROC(cb), 0)
+        if hits:
+            return max(hits)[1]
+        time.sleep(0.25)
+    return 0
+
+
 def park_offscreen(hwnd):
     """AIV_HIDDEN already keeps the window hidden; this belt-and-suspenders
     move keeps any straggler paint off the owner's monitors without

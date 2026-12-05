@@ -103,6 +103,9 @@
     /* Far right of the whole top bar (owner 2026-10-02): the + button
        stays next to the project tabs; auto margin pushes this to the end. */
     margin-left: auto;
+    /* Never squeezed (spec-025 D7): when the equal-width tabs fill the
+       bar they shrink instead — this button keeps its size and its label. */
+    flex-shrink: 0;
     align-self: center;
     border: 1px solid var(--border);
     border-radius: var(--radius);

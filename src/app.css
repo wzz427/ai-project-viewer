@@ -199,6 +199,14 @@ body {
   overflow: hidden;
 }
 
+/* The viewport never shows a scrollbar (0.7.18 fix, restored by spec-025
+   D5): dragging a tab past the window edge makes Chromium edge-scroll the
+   page and flash a scrollbar thumb at the very bottom ("拖页签冒黑线").
+   The two tab strips carry the same rule in their own components. */
+html {
+  scrollbar-width: none;
+}
+
 body {
   font-family: var(--font-ui);
   font-size: var(--text-base);
