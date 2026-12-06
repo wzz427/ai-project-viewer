@@ -539,8 +539,18 @@
   .rendered :global(.task-list-item > :is(ul, ol)) {
     margin-left: calc(var(--task-box) + var(--task-gap));
   }
+  /* A task item nested in a list sits in the bullet gutter so its TEXT
+     lines up with plain sibling bullets (their text starts at the list's
+     1.6em padding; the stock -1.4em left task text 2px right of it —
+     measured 2026-12-06, spec-026 vision review). Top-level task items
+     keep the 0.7.23 offset; this selector only reaches items whose list
+     is itself inside a list. */
+  .rendered :global(:is(ul, ol) :is(ul, ol) > li.task-list-item) {
+    margin-left: calc(-1 * (var(--task-box) + var(--task-gap)));
+  }
   .rendered :global(.task-list-item input[type="checkbox"]) {
     appearance: none;
+    position: relative;
     width: var(--task-box);
     height: var(--task-box);
     border: 1.5px solid var(--md-muted);
@@ -553,12 +563,22 @@
     background: var(--md-link);
     border-color: var(--md-link);
   }
+  /* The tick is OUT OF FLOW on purpose. As an in-flow block it gave the
+     ticked box a text baseline of its own, so checked boxes sat 1.5px
+     lower than unchecked ones (measured 2026-12-06, spec-026 vision
+     review). Offsets keep the glyph exactly where that block's
+     `margin: -2px 0 0 1px` put it (2.5px right of / 0.5px above the
+     border corner). They count from the PADDING edge, inside the 1.5px
+     border: a first attempt reused the border-relative numbers and pushed
+     the tick 1.5px right and down, its tip on the bottom edge (8x-zoomed
+     shot, 2026-12-06). */
   .rendered :global(.task-list-item input[type="checkbox"]:checked::after) {
     content: "✓";
     color: var(--md-bg);
     font-size: 12px;
-    display: block;
-    margin: -2px 0 0 1px;
+    position: absolute;
+    top: -2px;
+    left: 1px;
   }
   .rendered :global(.task-list-item:has(input:checked)) {
     color: var(--md-muted);

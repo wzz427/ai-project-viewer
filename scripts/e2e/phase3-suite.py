@@ -489,12 +489,20 @@ with sync_playwright() as p:
             .filter((n) => !(n.nodeType === 3 && n.nodeValue.trim() === '')
                       && n.tagName !== 'INPUT');
           const nested = li.querySelector(':scope > ul, :scope > ol');
+          // a plain sibling bullet inside that nested list (text start)
+          const plain = nested ? nested.querySelector(':scope > li:not(.task-list-item)') : null;
+          let plainX = null;
+          if (plain) {
+            const g = document.createRange(); g.selectNodeContents(plain);
+            const b = g.getClientRects()[0]; plainX = b ? b.left : null;
+          }
           return {
             display: cs.display, cursor: cs.cursor,
             inputPE: getComputedStyle(input).pointerEvents,
             lineHeight: parseFloat(cs.lineHeight), fontSize: parseFloat(cs.fontSize),
             liColor: getComputedStyle(li).color,
             boxRight: input.getBoundingClientRect().right,
+            boxTop: input.getBoundingClientRect().top,
             colRight: label.getBoundingClientRect().right,
             kids: nodes.map((n) => ({
               el: n.nodeType !== 3,
@@ -505,8 +513,19 @@ with sync_playwright() as p:
                 : [...n.childNodes].filter((c) => c.nodeType === 3)
                     .flatMap(lines).map((l) => l.r),
               ...rect(n) })),
+            textTop: nodes.length ? rect(nodes[0]).y : null,
             bodyLines: nodes.length > 1 && nodes[1].nodeType === 3 ? lines(nodes[1]) : null,
             nested: nested ? rect(nested) : null,
+            nestedPlainX: plainX,
+            // the tick (::after) relative to the box's border corner. Abs
+            // offsets count from the PADDING edge, so border + padding first.
+            tick: (() => {
+              const ics = getComputedStyle(input), a = getComputedStyle(input, '::after');
+              const px = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+              return { pos: a.position,
+                       x: px(ics.borderLeftWidth) + px(ics.paddingLeft) + px(a.left),
+                       y: px(ics.borderTopWidth) + px(ics.paddingTop) + px(a.top) };
+            })(),
             inP: !!li.querySelector(':scope > p > label'),
           };
         }),
@@ -567,6 +586,23 @@ with sync_playwright() as p:
         par = by["parent"]
         if not par["nested"] or abs(par["nested"]["x"] - par["kids"][0]["x"]) > 1:
             errs.append("nested-list-misaligned")
+        # a task item nested among plain bullets lines its TEXT up with
+        # theirs (stock -1.4em left it 2px right of the bullets' text)
+        if par["nestedPlainX"] is None or abs(par["nestedPlainX"] - by["nested"]["kids"][0]["x"]) > 1:
+            errs.append("nested-text-misaligned")
+        # every checkbox sits at the same height on its line, ticked ones
+        # included (an in-flow tick gave those a baseline of their own)
+        offs = [it["boxTop"] - it["textTop"] for it in by.values()]
+        if max(offs) - min(offs) > 0.5:
+            errs.append("checkbox-rows-misaligned")
+        # the tick keeps the place it has had since 0.7.23: its line box
+        # starts 2.5px right of / 0.5px above the box's border corner. (A
+        # first attempt reused those border-relative numbers as abs offsets
+        # and pushed the tick 1.5px right and down, tip on the bottom edge.)
+        tick = by["done"]["tick"]
+        if (tick["pos"] != "absolute" or tick["x"] is None or tick["y"] is None
+                or abs(tick["x"] - 2.5) > 0.01 or abs(tick["y"] + 0.5) > 0.01):
+            errs.append(f"tick-moved:{tick['pos']}/{tick['x']}/{tick['y']}")
         for name in ("looseA", "looseB"):
             if not by[name]["inP"]:
                 errs.append(f"{name}:not-loose")
@@ -603,6 +639,11 @@ with sync_playwright() as p:
           ";".join(errs))
     check("md_task_nested_list_hangs_under_text",
           not task_has("nested-list-misaligned"), ";".join(errs))
+    check("md_task_nested_task_text_matches_bullets",
+          not task_has("nested-text-misaligned"), ";".join(errs))
+    check("md_task_checkbox_rows_align",
+          not task_has("checkbox-rows-misaligned"), ";".join(errs))
+    check("md_task_tick_keeps_its_place", not task_has("tick-moved"), ";".join(errs))
     check("md_task_loose_list_inline_flow",
           not task_has("not-loose", "looseA-offline"), ";".join(errs))
     check("md_task_checked_row_fades_whole", not task_has("done"), ";".join(errs))
@@ -623,7 +664,8 @@ with sync_playwright() as p:
     check("md_task_narrow_window_wraps_in_column",
           not [e for e in narrow_errs if any(t in e for t in (
               "label=", "bold-crushed", "wrap-not-hanging", "did-not-wrap",
-              "nested-list-misaligned", "affordance", "pane-hscroll", "fixture-shape"))],
+              "nested-list-misaligned", "nested-text-misaligned",
+              "checkbox-rows-misaligned", "affordance", "pane-hscroll", "fixture-shape"))],
           ";".join(narrow_errs))
 
     if task_shots:  # glacier skin too; steady state back to paper
