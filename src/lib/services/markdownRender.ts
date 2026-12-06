@@ -203,6 +203,22 @@ export function createMarkdownRenderer(): InstanceType<typeof MarkdownIt> {
     },
   })
     .use(taskLists, { enabled: false, label: true });
+  // The task-list plugin keeps the "[ ] " separator space after its
+  // checkbox ("<input> text"). The 0.7.23 flex layout discarded that
+  // whitespace node; in normal inline flow (spec-026) it ADDS to the
+  // checkbox margin and starts every wrapped line ~0.25em left of the
+  // first line's text. Drop it here so the stylesheet owns the gap.
+  md.core.ruler.after("github-task-lists", "task-list-trim-separator", (state) => {
+    for (const tok of state.tokens) {
+      if (tok.type !== "inline" || !tok.children) continue;
+      const box = tok.children.findIndex(
+        (c) => c.type === "html_inline" && c.content.startsWith("<input"),
+      );
+      if (box < 0) continue;
+      const text = tok.children[box + 1];
+      if (text?.type === "text") text.content = text.content.replace(/^[ \t]+/, "");
+    }
+  });
   attachMath(md); // no-op until the engine is loaded (spec-020)
 
   // ```mermaid → placeholder carrying the ESCAPED source (spec-020). Checked

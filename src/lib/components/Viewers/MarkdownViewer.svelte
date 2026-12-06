@@ -511,19 +511,41 @@
   .rendered :global(.task-list-item) {
     list-style: none;
     margin-left: -1.4em;
+    --task-box: 15px;
+    --task-gap: 8px;
   }
+  /* Checkbox column + text as ONE inline flow, via a hanging indent
+     (spec-026 D1/D2, owner 2026-12-06 "A 开工"). markdown-it-task-lists
+     wraps the WHOLE item — bold, links, text runs — inside this <label>,
+     so it must never be a flex/grid container: 0.7.23–0.8.37 made it one
+     and every inline piece became its own column (bold crushed to one
+     glyph per line). text-indent only moves the block's FIRST line; the
+     inline flow stays untouched however many formatted pieces it holds.
+     Box width and indent read the same custom properties so they cannot
+     drift apart. */
   .rendered :global(.task-list-item label) {
-    display: flex;
-    gap: 8px;
-    align-items: baseline;
+    display: block;
+    padding-left: calc(var(--task-box) + var(--task-gap));
+    text-indent: calc(-1 * (var(--task-box) + var(--task-gap)));
+  }
+  /* text-indent is inherited — a block that ever appears inside the
+     label must not inherit the negative first-line shift (D4). */
+  .rendered :global(.task-list-item label :is(ul, ol, p, pre, blockquote, table, div)) {
+    text-indent: 0;
+  }
+  /* A nested list hangs under the text column, not under the checkbox
+     (D3). It is a SIBLING of the label, so it inherits nothing and needs
+     the same offset explicitly. */
+  .rendered :global(.task-list-item > :is(ul, ol)) {
+    margin-left: calc(var(--task-box) + var(--task-gap));
   }
   .rendered :global(.task-list-item input[type="checkbox"]) {
     appearance: none;
-    width: 15px;
-    height: 15px;
+    width: var(--task-box);
+    height: var(--task-box);
     border: 1.5px solid var(--md-muted);
     border-radius: 2px;
-    flex: none;
+    margin: 0 var(--task-gap) 0 0;
     transform: translateY(2px);
     background: transparent;
   }
@@ -540,5 +562,11 @@
   }
   .rendered :global(.task-list-item:has(input:checked)) {
     color: var(--md-muted);
+  }
+  /* A finished entry steps back as a WHOLE — its links fade with it
+     (spec-026 R3); the underline still marks them as links. */
+  .rendered :global(.task-list-item:has(input:checked) a) {
+    color: inherit;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
   }
 </style>

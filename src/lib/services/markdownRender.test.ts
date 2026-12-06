@@ -83,6 +83,18 @@ describe("createMarkdownRenderer", () => {
     expect(out).toContain("checked");
   });
 
+  // spec-026: the plugin keeps the "[ ] " separator space after the
+  // checkbox; inline-flow task items must not carry it (it would add to
+  // the checkbox margin and start wrapped lines left of the text column).
+  it("drops the separator space after a task checkbox", () => {
+    const out = render("- [ ] **bold** text\n- [x] plain\n");
+    expect(out).toContain('type="checkbox"><strong>bold</strong> text');
+    expect(out).toContain('type="checkbox">plain');
+    expect(out).not.toMatch(/type="checkbox"> /);
+    // ordinary lists are untouched
+    expect(render("- a\n- b")).toContain("<li>a</li>");
+  });
+
   it("linkifies bare URLs but leaves plain text untouched", () => {
     const out = render("see https://example.com/x now");
     expect(out).toContain('href="https://example.com/x"');

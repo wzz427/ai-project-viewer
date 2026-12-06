@@ -430,6 +430,234 @@ with sync_playwright() as p:
     os.remove(table_path)
     open_file("README.md")
 
+    # --- 0.8.38 task-list inline-flow guards (spec-026; owner screenshot
+    # 2026-12-06 "显示的表格形式不对": a checklist rendered as columns).
+    # markdown-it-task-lists wraps the WHOLE item — bold, links, text runs
+    # — in one <label>; 0.7.23–0.8.37 made that label a flex container, so
+    # every inline piece became its own column and bold got crushed to one
+    # glyph per line. Plain-text items looked right, which is why README's
+    # two plain items and the cursor-only probes never caught it. The
+    # fixture carries every inline shape; created here, deleted right
+    # after (watcher surfaces it). AIV_SPEC026_SHOTS=<dir> also saves the
+    # visual-review screenshots (paper / narrow / glacier).
+    task_fixture = "aiv-tasklist.md"
+    task_path = os.path.join(PROJECT, task_fixture)
+    task_body = ("这一段是待办项的正文,用来把这一行撑到折行以后再折行,"
+                 "验证第二行起的文字是否对齐到首行文字的起点。" * 4)
+    with open(task_path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(
+            "# tasklist\n\n"
+            "- [ ] 纯文字待办项,里面没有任何格式。\n"
+            "- [ ] **粗体标题** 后面跟普通文字,中间有 `inline code` 和一个"
+            " [链接一](#one),句尾还有一个[紧贴句号的链接](#two)。\n"
+            "- [x] **已完成的项**,带格式 [已完成项里的链接](#done),应当整体变淡。\n"
+            "- [ ] 带嵌套清单的项:\n"
+            "  - 嵌套第一行\n"
+            "  - [ ] 嵌套的待办项,带**粗体**\n"
+            "- [ ] **长标题用于折行验证。** " + task_body + "**进度**:收尾说明。\n\n"
+            "松散清单(项之间有空行):\n\n"
+            "- [ ] 松散项甲,**粗体**文字。\n\n"
+            "- [ ] 松散项乙。\n"
+        )
+    # One probe for every arm (default width / narrow / old-rule mutation):
+    # per item, the label's display + each inline piece's rect, so the
+    # predicates below read layout, not class names.
+    TASK_PROBE = """() => {
+      const rect = (n) => {
+        let b;
+        if (n.nodeType === 3) {
+          const g = document.createRange(); g.selectNodeContents(n);
+          b = g.getBoundingClientRect();
+        } else b = n.getBoundingClientRect();
+        return { x: b.left, y: b.top, r: b.right, h: b.height, cy: b.top + b.height / 2 };
+      };
+      const lines = (n) => {
+        const g = document.createRange(); g.selectNodeContents(n);
+        return [...g.getClientRects()].filter((b) => b.width > 2)
+          .map((b) => ({ x: b.left, y: b.top, r: b.right }));
+      };
+      const pane = document.querySelector('.rendered.md');
+      const items = [...pane.querySelectorAll('li.task-list-item')];
+      return {
+        paneScrollW: pane.scrollWidth, paneClientW: pane.clientWidth,
+        items: items.map((li) => {
+          const label = li.querySelector(':scope > label, :scope > p > label');
+          const input = label.querySelector('input[type=checkbox]');
+          const cs = getComputedStyle(label);
+          // content pieces only — the checkbox is reported via boxRight
+          const nodes = [...label.childNodes]
+            .filter((n) => !(n.nodeType === 3 && n.nodeValue.trim() === '')
+                      && n.tagName !== 'INPUT');
+          const nested = li.querySelector(':scope > ul, :scope > ol');
+          return {
+            display: cs.display, cursor: cs.cursor,
+            inputPE: getComputedStyle(input).pointerEvents,
+            lineHeight: parseFloat(cs.lineHeight), fontSize: parseFloat(cs.fontSize),
+            liColor: getComputedStyle(li).color,
+            boxRight: input.getBoundingClientRect().right,
+            colRight: label.getBoundingClientRect().right,
+            kids: nodes.map((n) => ({
+              el: n.nodeType !== 3,
+              tag: n.tagName ? n.tagName.toLowerCase() : '#text',
+              text: n.nodeValue ?? n.textContent,
+              color: n.nodeType === 3 ? null : getComputedStyle(n).color,
+              lineRights: n.nodeType === 3 ? null
+                : [...n.childNodes].filter((c) => c.nodeType === 3)
+                    .flatMap(lines).map((l) => l.r),
+              ...rect(n) })),
+            bodyLines: nodes.length > 1 && nodes[1].nodeType === 3 ? lines(nodes[1]) : null,
+            nested: nested ? rect(nested) : null,
+            inP: !!li.querySelector(':scope > p > label'),
+          };
+        }),
+      };
+    }"""
+    TASK_NAMES = ("plain", "fmt", "done", "parent", "nested", "long", "looseA", "looseB")
+
+    def task_verdict(p, single_line=True, min_lines=3):
+        """Layout predicates over one probe → tagged errors. Each tag is a
+        way the old flex rule showed up; a clean page returns []."""
+        if len(p["items"]) != len(TASK_NAMES):
+            return [f"fixture-shape:{len(p['items'])}"]
+        errs = []
+        by = dict(zip(TASK_NAMES, p["items"]))
+        for name, it in by.items():
+            if it["display"] in ("flex", "inline-flex", "grid", "inline-grid"):
+                errs.append(f"{name}:label={it['display']}")
+            if it["cursor"] != "text" or it["inputPE"] != "none":
+                errs.append(f"{name}:affordance")
+        fmt = by["fmt"]["kids"]
+        if single_line:
+            # every inline piece of the formatted item sits on ONE line …
+            off = [k["tag"] for k in fmt if abs(k["cy"] - fmt[0]["cy"]) > 6]
+            if off:
+                errs.append(f"fmt-offline={off}")
+            # … and no hard gap where the source has none ("…一个[链接]。")
+            i = next((i for i, k in enumerate(fmt)
+                      if k["tag"] == "a" and "紧贴" in k["text"]), None)
+            if i is None:
+                errs.append("fixture-shape:no-tight-link")
+            else:
+                if fmt[i]["x"] - fmt[i - 1]["r"] > 1.5:
+                    errs.append("gap-before-link")
+                if fmt[i + 1]["x"] - fmt[i]["r"] > 1.5:
+                    errs.append("gap-after-link")
+            la = by["looseA"]["kids"]
+            if any(abs(k["cy"] - la[0]["cy"]) > 6 for k in la):
+                errs.append("looseA-offline")
+        # a bold run may legitimately wrap once its line is full; CRUSHED
+        # means a line broke while more than a glyph of room was left
+        # (the old columns: one glyph per line)
+        for name in ("long", "nested", "done"):
+            it = by[name]
+            for k in it["kids"]:
+                if k["tag"] != "strong" or k["h"] <= 1.3 * it["lineHeight"]:
+                    continue
+                if any(r < it["colRight"] - 1.2 * it["fontSize"] for r in k["lineRights"][:-1]):
+                    errs.append(f"{name}:bold-crushed")
+        lg, lk = by["long"], by["long"]["kids"]
+        if abs(lk[0]["x"] - lg["boxRight"] - 8) > 1:
+            errs.append("gap-box-text")
+        bl = lg["bodyLines"] or []
+        later = [b for b in bl if b["y"] > bl[0]["y"] + 4] if bl else []
+        if len(later) + 1 < min_lines:
+            errs.append(f"long-item-did-not-wrap:{len(later) + 1}")
+        elif any(abs(b["x"] - lk[0]["x"]) > 1 or b["x"] <= lg["boxRight"] for b in later):
+            errs.append("wrap-not-hanging")
+        par = by["parent"]
+        if not par["nested"] or abs(par["nested"]["x"] - par["kids"][0]["x"]) > 1:
+            errs.append("nested-list-misaligned")
+        for name in ("looseA", "looseB"):
+            if not by[name]["inP"]:
+                errs.append(f"{name}:not-loose")
+        done = by["done"]
+        if done["liColor"] == by["plain"]["liColor"]:
+            errs.append("done-not-faded")
+        for k in done["kids"]:
+            if k["el"] and k["color"] != done["liColor"]:
+                errs.append(f"done:{k['tag']}-stays-dark")
+        if p["paneScrollW"] > p["paneClientW"] + 1:
+            errs.append("pane-hscroll")
+        return errs
+
+    time.sleep(1.5)  # watcher surfaces the file in the tree
+    open_file(task_fixture)
+    task_shots = os.environ.get("AIV_SPEC026_SHOTS")
+    if task_shots:
+        os.makedirs(task_shots, exist_ok=True)
+        page.locator(".rendered.md").screenshot(
+            path=os.path.join(task_shots, "tasklist-paper.png"))
+    errs = task_verdict(page.evaluate(TASK_PROBE))
+
+    def task_has(*tags):
+        return [e for e in errs if any(t in e for t in tags)]
+
+    check("md_task_label_block_flow",
+          not task_has("label=", "fixture-shape"), ";".join(errs))
+    check("md_task_inline_pieces_one_line",
+          not task_has("fmt-offline", "gap-before-link", "gap-after-link"),
+          ";".join(errs))
+    check("md_task_bold_never_crushed", not task_has("bold-crushed"), ";".join(errs))
+    check("md_task_wrap_hangs_under_text",
+          not task_has("wrap-not-hanging", "did-not-wrap", "gap-box-text"),
+          ";".join(errs))
+    check("md_task_nested_list_hangs_under_text",
+          not task_has("nested-list-misaligned"), ";".join(errs))
+    check("md_task_loose_list_inline_flow",
+          not task_has("not-loose", "looseA-offline"), ";".join(errs))
+    check("md_task_checked_row_fades_whole", not task_has("done"), ";".join(errs))
+    check("md_task_readonly_affordances", not task_has("affordance"), ";".join(errs))
+
+    # narrow window: the text column shrinks, everything keeps wrapping
+    # INSIDE it (no column split, no horizontal scroll)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setDeviceMetricsOverride",
+             {"width": 760, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+    time.sleep(0.8)
+    if task_shots:
+        page.locator(".rendered.md").screenshot(
+            path=os.path.join(task_shots, "tasklist-narrow.png"))
+    narrow_errs = task_verdict(page.evaluate(TASK_PROBE), single_line=False, min_lines=5)
+    cdp.send("Emulation.clearDeviceMetricsOverride")
+    time.sleep(0.5)
+    check("md_task_narrow_window_wraps_in_column",
+          not [e for e in narrow_errs if any(t in e for t in (
+              "label=", "bold-crushed", "wrap-not-hanging", "did-not-wrap",
+              "nested-list-misaligned", "affordance", "pane-hscroll", "fixture-shape"))],
+          ";".join(narrow_errs))
+
+    if task_shots:  # glacier skin too; steady state back to paper
+        for theme in ("glacier", "paper"):
+            page.click('button[title="Settings"]')
+            time.sleep(0.3)
+            page.locator(f'input[name="theme"][value="{theme}"]').check()
+            time.sleep(0.3)
+            page.click('button[title="Settings"]')
+            time.sleep(0.3)
+            if theme == "glacier":
+                page.locator(".rendered.md").screenshot(
+                    path=os.path.join(task_shots, "tasklist-glacier.png"))
+
+    # guard self-proof (双臂防永绿): re-inject the 0.7.23–0.8.37 rule and
+    # the same predicates MUST go red on every front they are meant to
+    # catch; removed again, the page reads clean.
+    page.evaluate("""() => {
+        const s = document.createElement('style'); s.id = 'aiv-old-task-rule';
+        s.textContent = '.rendered.md .task-list-item label{display:flex !important;'
+            + 'gap:8px;align-items:baseline;padding-left:0 !important;text-indent:0 !important}'
+            + '.rendered.md .task-list-item input[type=checkbox]{margin:3px 3px 3px 4px !important}';
+        document.head.appendChild(s); }""")
+    old = task_verdict(page.evaluate(TASK_PROBE))
+    page.evaluate("() => document.getElementById('aiv-old-task-rule').remove()")
+    back = task_verdict(page.evaluate(TASK_PROBE))
+    check("md_task_guard_turns_red_on_old_rule",
+          all(any(k in e for e in old) for k in
+              ("label=", "gap-before-link", "bold-crushed", "wrap-not-hanging"))
+          and not back,
+          f"old={old} restored={back}")
+    os.remove(task_path)
+    open_file("README.md")
+
     # --- spec-021 image lightbox guards (owner 2026-11-15: click an
     # inline md image → zoom popup). Fixture MD created here (watcher
     # surfaces it), deleted right after; reuses assets/picture.png. The
