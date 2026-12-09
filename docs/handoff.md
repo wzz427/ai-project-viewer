@@ -28,6 +28,14 @@
 
 ## 一、现在在哪(最新在上)
 
+### 2026-12-09 · 桌面《开发临时产物清理方案》盘到本仓库:三个构建目录全是开发在用——全留,未删
+
+- owner 发桌面 `开发临时产物清理方案.txt`(盘点日 12-09)问本仓库有没有该清的临时产物;方案点名三处:`src-tauri\target\debug`(13.18 GiB)/`target\release`(3.03 GiB)/`target-exp`(1.88 GiB),合计约 18 GiB(实测 du 14G/3.1G/1.9G,对得上)。
+- 核实=**三处都是在用的构建缓存,不是垃圾**:debug=`pnpm tauri dev`+`cargo test` 的产物目录(最后使用 11-18);target\release=GUI/e2e 受测的开发版程序(`pnpm tauri build --no-bundle`,最后构建 12-06,每轮验收都靠它);target-exp=体验渠道的发布构建目录(publish-experience.ps1 每轮在此构建,最后 12-07 发 0.8.38)。删了能重建,但每处下次都要全量重编(10-14 那次的账=5–15 分钟),而 C 盘现余 459G/952G——腾这 18G 不值。
+- owner 原话**「如果软件开发需要这个构建物，那就先留着」**→ 三处全留,本次一个字节没删。安装版(%LOCALAPPDATA%\AIProjectViewer\app,0.8.38,核过是独立副本)与已发包(updates\)都不依赖这三处;方案让核的「回滚文件」三处里没有。
+- 三处里唯一的非编译物=两个旧正式安装包 `target\release\bundle\nsis\AI Project Viewer_0.8.21_x64-setup.exe` 与 `…_0.8.22_x64-setup.exe`(11-07 晚打出,共 420M,别处无副本、无打包记录;这两版只发过体验渠道,现役离线包仍是 0.8.14);另有系统 Temp 里 30 项 `aiv-*` 测试残留(12-02~12-06,共 6.5M,无文档引用)。**默认不动**(空间上无关紧要);owner 说清再清。
+- 下一步:无。以后真缺空间先动 debug(最大、最久没用),清前照本条重核有无进程在用。
+
 ### 2026-12-07 · 0.8.38 Markdown 待办清单排版——已发体验渠道,等 owner 验收(spec-026 InTest)
 
 - **报障与结论**:owner 截图问「是作者写法错了还是渲染的问题?」(MyProxy `docs/roadmap.md`「交付顺序与验收」显示成分栏)——渲染问题,作者没写错:那段是九行待办项不是表格。根因=0.7.23 起 `.task-list-item label{display:flex}`,而 task-lists 插件把**整条**待办项内容包进同一个 label,粗体/链接/文字段各被挤成一栏;带格式必中、纯文字正常。owner 看过「现状 vs 修后」对照图后拍「A 开工」。诊断数字、方案、决策表、成本复盘全文=`specs/spec-026-md-task-list-inline.md`。
