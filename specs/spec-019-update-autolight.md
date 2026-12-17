@@ -50,6 +50,8 @@
 | D2 Rust 发哑事件,判定走既有 command | 一处真值;事件线程零 IO | Rust 事件内直接 md5 | 逻辑分叉,漂 |
 | D3 脚本原子落盘(rename) | 消灭半截窗口;watcher 事件天然只会看到完整文件 | 客户端侧「等文件静默再判」 | 复杂且治标 |
 | D4 常驻一个 debouncer(体验版) | 与 watcher.rs 同族基建;KB 级 | 按需开关 | 发布频率低,开关逻辑不值 |
+| D5(0.8.40)Update 按钮的右边距做在**项目条容器的末尾内边距**上(`padding-inline-end: var(--tab-pad)`) | 0.8.21 起按钮贴着窗口右缘(右留白 0、左留白 12,0.8.39 视觉终审顺带指出;owner 2026-12-17「全部处理掉」)。内边距属于滚动容器的内容区:标签多到溢出、滚到头时按钮照样留边(实测 `spec025_update_keeps_end_inset_at_scroll_end`);宽度直接取 `--tab-pad`,与首个页签的左内边距同源,改一处两边一起动 | 只给按钮加 `margin-right` | 几何等效,但"这条栏末尾留多少"是栏的属性,写在按钮上以后换按钮就得记得搬;内边距还自然计入 squeezing 时标签可用的宽度公式 |
+| D6(0.8.40)既有守卫改判而不是放宽 | 「按钮右缘 = 栏右缘」曾是 0.8.0 验收项(acceptance-r3)与 spec-025 两条守卫的断言;契约变了就把它改成新契约的精确值(12 ± 1px),不留"≤ 栏右缘"这类两头都能过的写法 | 把断言改成区间 | 区间对新旧两种外观都绿,等于没有守卫 |
 
 ## 五、实施记录(2026-11-05,0.8.21)
 
@@ -58,3 +60,10 @@
 - **live 抓获一枚真锁**:客户端流式 md5 读 updates exe 时(毫秒级),发布 rename 被拒(std fs::File 无 FILE_SHARE_DELETE)——发布脚本与套件都加 250ms×20 重试。
 - **L29 五度重演**(改完 Rust 顺手 `cargo build --release`→专套件白屏):mtime 防闸拦不住「exe 新但缺 custom-protocol」;资产压缩嵌入门禁明文扫描不可行(实测 title 串不在 exe)。处置:lessons L29 记五度+**建 doc-routes.md**(AGENTS「同一条规矩第二次被忘时建」)+套件白屏症状→先疑 L29 的判据写进教训。
 - **发布与衔接**:0.8.21 已发(防同版本闸过,Move-Atomic 首战)。**一次性衔接**:自动点亮只对运行 0.8.21+ 的客户端生效;owner 手上的 0.8.20 需按老办法(点灰按钮重查)升到 0.821,此后每轮发布即点亮(live-inspect 只读核实过其按钮状态:0.8.20/latest/灰)。
+
+## 六、0.8.40 增量:Update 按钮不再贴窗口右缘(2026-12-17)
+
+- **来历**:0.8.39 轮视觉终审顺带指出顶栏「Up to date / Update」按钮贴着窗口右缘(右留白 0、左侧 12px;0.8.21 起如此),记入 handoff 挂账③「要不要留边距」;owner 2026-12-17「已update,我看你提到几个已知的问题与技术债,那你现在就全部处理掉」。
+- **改动**:`ProjectTabs.svelte` 的 `.project-tabs` 加 `padding-inline-end: var(--tab-pad)`(12px),依据见决策表 D5;按钮本身零改动,点亮态/忙碌态几何相同。
+- **守卫**(依据 D6):`spec025_tabs.py` 的 `spec025_plus_and_update_in_strip` / `spec025_squeeze_keeps_plus_and_update` 改判为「右缘距栏右缘 12 ± 1px、容器末尾内边距读数 = 12」;`spec025_many_projects_shrink_equally` 的可用宽度公式减去这段内边距;新增 `spec025_update_keeps_end_inset_at_scroll_end`(30 个项目溢出、滚到头,按钮仍留 12px);`acceptance-r3.py` 的「update button …」一条改判为 12px 内缩(±1.5px)。
+- **自测与终审**:见 docs/testing.md §4 的 0.8.40 条(与同版其余修复合并记)。

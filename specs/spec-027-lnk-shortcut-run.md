@@ -51,6 +51,8 @@
 | R4 | 更新前就打开着的 `.lnk` 页签(当时记成「二进制文件」),更新后重启自动变成 R1 的信息卡,不用关掉重开 |
 | R5 | 快捷方式文件损坏或目标丢失:软件不崩溃、不静默——文件本身不在了出既有「Failed to launch」对话框说明原因;目标丢失按系统行为(Windows 自己的「快捷方式有问题」对话框,同资源管理器双击) |
 | R6 | 其它文件类型行为不变(.exe / 脚本 / .msi / .url / 真二进制文件卡片照旧);「Open with Default App」通道对 `.lnk` 仍拒绝 |
+| R7 | (0.8.40)更新前打开着的二进制 / 超过 20 MB 的文件页签,重启后卡片与打开时相同:各自的说明文案 + 真实的文件大小;exe / 快捷方式 / 视频音频卡重启后有 Size / Modified 两行 |
+| R8 | (0.8.40)重启后不出现「✓ ××× updated」提示——当前页签是 exe / 快捷方式 / 视频音频卡时也一样;文件真的变了才提示 |
 
 **反例规则**:树里**单击** `.lnk` 绝不直接启动(单击含义唯一,owner 2026-10-24);启动必须经信任闸;
 不做「解析出目标再启动」;不新增设置项、不新增快捷键;成功不弹提示(窗口本身就是反馈,owner 2026-10-11)。
@@ -69,6 +71,9 @@
 | V8 | R5 | e2e:点 Run 前快捷方式文件被删 → 居中对话框「Failed to launch」含「Not found」,无 toast,Esc 可关 | 自动 |
 | V9 | R6 | cargo 既有守卫照绿(禁用名单仍含 lnk);vitest:exe/bat/url/普通文件的菜单类型不变 | 自动 |
 | V10 | R6 | human:owner 抽查一个 exe 仍出原信息卡、Run 可用 | 人工 |
+| V11 | R7 | e2e(独立实例):预置 binary / unsupported 页签 → 卡片含各自说明文案与真实大小(1.5 MB / 21.0 MB),不含「Cannot display this file.」;恢复出的快捷方式卡含 Size: 与 Modified:;vitest:`restoreTabs` 按类型推导原因,binary→binary / unsupported→huge,其余类型无该字段,升级成信息卡的 .lnk 不带旧判定 | 自动 |
+| V12 | R8 | e2e(独立实例,页面钩子记录全程提示):启动后无「updated」提示;vitest:`reloadFile` 对四类 stat 卡的首次回填返回 false、不 bump contentRev,文件真变了返回 true 并更新数字,`reloadOpenTabs` 对恢复出的当前卡不调 toast | 自动 |
+| V13 | R2 | (0.8.40 守卫加固)cargo:exe 的启动半在干跑闸下返回 Ok、闸关时同一调用会到达 spawn;e2e(套件内):已信任 + 干跑,点 exe 卡 Run → 无弹窗、无 toast、按钮回到 Run、无 demo.exe 进程 | 自动 |
 
 ## 四、技术实现方案
 
@@ -96,6 +101,8 @@
 | D6 测试干跑闸放在 Rust 命令里 | e2e 下校验照跑、只跳过启动——已信任状态的 e2e 点 Run 也不弹窗(零打扰红线) | 只靠前端测试模式自动取消 | 那一层只在「未信任」时拦,已信任的测试状态会真启动 |
 | D7 卡片不显示快捷方式指向哪里 | 本次需求是「点了能启动」;显示目标要在 Rust 解析 .lnk 二进制(新依赖或大段 COM) | 顺带做 | 成本与需求不配;owner 要可另提 |
 | D8 守卫配比:套件内 5 + 独立实例 3 + vitest/cargo;视觉终审 1 轮 | 卡片是既有组件原样复用,只换一条文案;按改动大小配 | 每条 R 配多条 e2e | 小改动铺大守卫,拖长交付 |
+| D9(0.8.40)恢复出的 stat 卡:原因按**页签类型**推导,大小/修改时间由**首次内容追赶**回填,首次回填不算"文件变了" | 原因是运行期字段(不入状态文件),但持久化的类型已经说明了它是哪种判定——binary 只会配 binary、unsupported 只会配 huge,推导即不会打架;大小本来就走 `reloadFile` 的 stat 分支(exe/媒体卡如此),四类卡并入同一分支只多一次 stat、不读字节;"首次回填=变了"正是启动误报的根因 | 把原因和大小写进状态文件 | 多两个要随版本迁移的持久化字段,而磁盘上一查就有;且文件在两次运行之间可能已变,存下来的数会过期 |
+| D10(0.8.40)exe 的 Run 加后端干跑闸,**脚本 Run 不加** | 0.8.39 首跑的守卫竞态(lessons L59)说明"靠守卫自律"不够:exe 卡与其它 stat 卡同一套标记,点错就真启动一个等回车的控制台;闸放进命令里,测试启动器下无论守卫点什么都不会弹窗——与 D6 同一条依据。脚本 Run 保持真启动,是因为手动工具 `run-live-check.py` 要在测试启动器下靠它验证"可见控制台"(spec-008 D9),改它要重新设计该工具的信任流程且必须在 owner 桌面弹一次控制台才能验证 | 三个 Run 命令一起加闸,同时把 `run-live-check.py` 改成免环境变量启动 | 本轮无法安全验证那个手动工具(它会在 owner 桌面弹窗),盲改不验=把风险从守卫挪进工具;脚本的误点风险面本来就小(守卫按菜单 id 点、目标行写明在选择器里),记录去处:下次动 `run.rs` 或该脚本时一并收口 |
 
 **同一条依据已同步写进它管的那段代码的头注释**(依据和它管的东西不许分家)。
 
@@ -113,6 +120,9 @@
 | R5 | V8 | phase3 `spec027_lnk_launch_failure_dialog` | data/ 下临时 .lnk,点前删 | ✓ |
 | R6 | V9 | cargo 既有 `executable_like_extensions_are_refused_by_default_open` + vitest menuKind 对照 | 无 | ✓ |
 | R6 | V10 | owner 抽查 | 任意项目 | 待 owner |
+| R7 | V11 | `spec027_lnk.py` 独立实例(`restored_card_exe_family_shows_size_and_modified` / `restored_card_binary_keeps_reason_and_size` / `restored_card_huge_keeps_reason_and_size`)+ vitest `tabsStore.restore.test.ts`(restoreTabs 三条) | %TEMP% 临时项目:1.5 MB 二进制 + 21 MB 稀疏文件 + 快捷方式,预置状态 | ✓ |
+| R8 | V12 | `spec027_lnk.py`(`restored_cards_raise_no_startup_toast`,页面钩子)+ vitest `tabsStore.restore.test.ts`(reloadFile / reloadOpenTabs 九条) | 同上 | ✓ |
+| R2 | V13 | cargo `executable_dry_run_never_spawns` + phase3 `p8_exe_card_run_dry_run` | 夹具 `demo.exe` | ✓ |
 
 ## 六、变更与验收记录
 
@@ -123,3 +133,7 @@
 | 2026-12-17 | 守卫 | vitest +5(`viewerType.test.ts` 4 条新建 + `menuKind.test.ts` 1 条 + `dict.test.ts` 加一条报错映射断言);phase3 套件内 5 条(`spec027_lnk_menu_matches_exe` / `spec027_lnk_info_card` / `spec027_lnk_untrusted_run_auto_cancel` / `spec027_lnk_trusted_run_dry_run` / `spec027_lnk_launch_failure_dialog`);独立实例 `scripts/e2e/spec027_lnk.py` 3 条(旧页签升级 + 对照 + 恢复出的卡上点 Run 干跑)。**夹具的启动目标特意做成无窗口的**(`demo.lnk` → `wscript //B` 只写一个标记文件):守卫要证明「确实没启动」,靠标记文件而不是数进程或看窗口——即使哪天闸坏了,也不会在 owner 桌面弹任何东西。 |
 | 2026-12-17 | 自测(最终构建 0.8.39) | check 0/0+vitest **189/189**+cargo **153/153**+phase3 **209 PASS×2 连跑**(+8)+acceptance-r3 8/8+recent-suite 21/21;**真启动** `lnk-live-check.py`(手动专用,干跑闸关)两遍 PASS——点 Run 后 2789/1165 ms 目标执行,按钮回到可点的 Run,无弹窗;**视觉终审 PASS**(三图:整窗/卡片裁图/右键菜单;4 条「待确认」逐条核过均非缺陷)。守卫首跑的三类问题(全是守卫自己的:卡片竞态/启动 toast/对照文案)与一次排队失误的全账=testing.md 0.8.39 行、lessons L59 |
 | 2026-12-17 | InDev → InTest | **0.8.39 已发体验渠道 2026-12-17 20:21**(exe UTF-16 版本串核过;update.json 262B 无 BOM)。**下一动作=owner 验收(V5/V10 人工)**:Update→自动重启→`口述评阅.lnk` 页签变信息卡→点 Run 启动;抽查一个 exe 仍出原卡。挂账两件(均既有、不属本 SPEC)记在 handoff 同日条:pywork 缺 reportlab;重启恢复的二进制页签丢原因文案 |
+| 2026-12-17 | 0.8.40 增量(owner 看过 0.8.39 汇报所列挂账后「已update,我看你提到几个已知的问题与技术债,那你现在就全部处理掉」) | **挂账②查清是一窝三处,一并修**(R7/R8,依据 D9):①`restoreTabs` 按最终页签类型推导 `unsupportedReason`——重启后二进制/超大卡恢复各自的说明文案;②`reloadFile` 的 stat 卡分支四类统一、每次回填 size/modified——判定卡的大小那行回来(此前整个不显示;0.8.39 汇报里说的"只剩 MB"不准,实测未修构建的通用分支根本没有大小行);③「第一次回填」不再算「文件变了」——此前当前页签是 exe/快捷方式/媒体卡时每次启动必报「✓ ××× updated」,**0.8.39 轮把它误记为"启动 toast"并在守卫里等它消失,归因错了**(lessons L61),owner 的快捷方式页签自 0.8.39 起每次重启都会看到;④`UnsupportedViewer` 大小未知时不渲染那一行。**行为变化一处**:判定卡的大小此后跟随文件变化并按既有规则提示(此前打开后永不刷新)。**挂账④的结构性收口**(V13,依据 D10):`run.rs` 的 exe 启动半拆出 `launch_executable(dry_run)`,与快捷方式命令共用同一个闸——测试启动器下守卫误点 exe 卡的 Run 也起不了真程序;脚本 Run 有意不加,去处=下次动 `run.rs` 或 `run-live-check.py` 时收口 |
+| 2026-12-17 | 守卫(0.8.40) | vitest 新文件 `tabsStore.restore.test.ts` 12 条(restoreTabs 推导原因 3 / reloadFile 首次回填与真变化 6 / reloadOpenTabs 不弹提示 2,另含消失与复活对照)——**对未修的 tabsStore 8 条红**;cargo `executable_dry_run_never_spawns`(闸开返回 Ok;闸关时同一调用到达 spawn 报 Cannot start=对照臂);独立实例 `spec027_lnk.py` 3→7 条(`restored_card_exe_family_shows_size_and_modified` / `restored_card_binary_keeps_reason_and_size` / `restored_card_huge_keeps_reason_and_size` / `restored_cards_raise_no_startup_toast`,页面钩子记录全程提示)——**对未修的 0.8.39 构建 3 条红**(钩子抓到 `['✓ launcher.lnk updated']`);phase3 套件内 `p8_exe_card_run_dry_run`(已信任点 exe 卡 Run→无弹窗/无 toast/按钮回位/无 demo.exe 进程;点之前先由无窗口的快捷方式干跑证明闸在本进程生效) |
+| 2026-12-17 | 自测(最终构建 0.8.40) | check 0/0+vitest **201/201**+cargo **154/154**+phase3 **215 PASS×2 连跑**(+6)+acceptance-r3 8/8(更新按钮一条改判)+recent-suite 21/21+update-watch-suite 4/4+watcher-freeze-guard PASS(动了 `reloadFile`,按 testing §3 发版前必跑);**真启动** `lnk-live-check.py`(干跑闸关,0.8.40 起快捷方式与 exe 都测)PASS:快捷方式 5651 ms(冷态,机器忙时的离群值)、启动时「updated」提示 0 条;exe 768 ms(无控制台的 GUI 子系统小程序,只写标记文件)。**视觉终审**:见 testing.md 0.8.40 条。全账=testing.md §4 0.8.40 条 |
+| 2026-12-17 | 0.8.40 已发 | **2026-12-17 21:41 已发体验渠道**(staged 0.8.39→0.8.40;exe UTF-16 版本串核过;update.json 179B 无 BOM)。状态仍为 InTest:0.8.39 与 0.8.40 的验收合并等 owner 原话——Update→自动重启:①不再冒「口述评阅.lnk updated」②钉着的快捷方式卡有 Size / Modified 两行 ③点 Run 启动评阅程序 |
