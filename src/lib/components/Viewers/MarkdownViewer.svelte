@@ -283,6 +283,12 @@
        against the paper (ΔRGB ≈ 3); the tint returns with the 2–4 failing
        syntax tokens deepened one notch app-side so AA holds on it. */
     --md-code-bg: var(--code-bg);
+    /* How far every list is indented. The list's padding and the top-level
+       task item's pull-back read this ONE value (spec-028 B2, owner
+       2026-12-17 "按推荐来，开工"): until 0.8.40 the item pulled back a
+       fixed -1.4em against a 1.6em padding, so the checkbox column started
+       3px right of every heading / paragraph (15px type). */
+    --list-indent: 1.6em;
   }
 
   .rendered {
@@ -329,7 +335,7 @@
 
   .rendered :global(p) { margin: 0.85em 0; }
   .rendered :global(ul),
-  .rendered :global(ol) { padding-left: 1.6em; margin: 0.7em 0; }
+  .rendered :global(ol) { padding-left: var(--list-indent); margin: 0.7em 0; }
   .rendered :global(li) { margin: 0.34em 0; }
 
   .rendered :global(a) {
@@ -510,7 +516,11 @@
 
   .rendered :global(.task-list-item) {
     list-style: none;
-    margin-left: -1.4em;
+    /* Pull back by exactly the list's own indent: the checkbox column
+       starts flush with headings / paragraphs (spec-028 B2 — measured 0px;
+       the stock -1.4em left it 3px right). Items nested in a list get
+       their own offset below. */
+    margin-left: calc(-1 * var(--list-indent));
     --task-box: 15px;
     --task-gap: 8px;
   }
@@ -542,9 +552,9 @@
   /* A task item nested in a list sits in the bullet gutter so its TEXT
      lines up with plain sibling bullets (their text starts at the list's
      1.6em padding; the stock -1.4em left task text 2px right of it —
-     measured 2026-12-06, spec-026 vision review). Top-level task items
-     keep the 0.7.23 offset; this selector only reaches items whose list
-     is itself inside a list. */
+     measured 2026-12-06, spec-026 vision review). This selector only
+     reaches items whose list is itself inside a list; top-level items
+     pull back by the whole indent (above). */
   .rendered :global(:is(ul, ol) :is(ul, ol) > li.task-list-item) {
     margin-left: calc(-1 * (var(--task-box) + var(--task-gap)));
   }

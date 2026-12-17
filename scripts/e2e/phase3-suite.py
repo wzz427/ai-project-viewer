@@ -479,8 +479,12 @@ with sync_playwright() as p:
       };
       const pane = document.querySelector('.rendered.md');
       const items = [...pane.querySelectorAll('li.task-list-item')];
+      // left edge of the first heading / paragraph = the text column's
+      // left edge (spec-028 B2: top-level checkboxes must start there)
+      const refNode = pane.querySelector('h1, h2, p');
       return {
         paneScrollW: pane.scrollWidth, paneClientW: pane.clientWidth,
+        headingLeft: refNode ? refNode.getBoundingClientRect().left : null,
         items: items.map((li) => {
           const label = li.querySelector(':scope > label, :scope > p > label');
           const input = label.querySelector('input[type=checkbox]');
@@ -503,6 +507,7 @@ with sync_playwright() as p:
             lineHeight: parseFloat(cs.lineHeight), fontSize: parseFloat(cs.fontSize),
             liColor: getComputedStyle(li).color,
             boxRight: input.getBoundingClientRect().right,
+            boxLeft: input.getBoundingClientRect().left,
             boxTop: input.getBoundingClientRect().top,
             colRight: label.getBoundingClientRect().right,
             kids: nodes.map((n) => ({
@@ -591,6 +596,14 @@ with sync_playwright() as p:
         # theirs (stock -1.4em left it 2px right of the bullets' text)
         if par["nestedPlainX"] is None or abs(par["nestedPlainX"] - by["nested"]["kids"][0]["x"]) > 1:
             errs.append("nested-text-misaligned")
+        # every top-level checkbox column starts flush with the text column
+        # (0 ± 0.5px). The stock -1.4em pull-back against a 1.6em indent left
+        # it 3px right of headings / paragraphs until 0.8.40 (spec-028 B2);
+        # the nested item is judged by the two rules above, not this one.
+        tops = [it["boxLeft"] for name, it in by.items() if name != "nested"]
+        if p["headingLeft"] is None or any(abs(x - p["headingLeft"]) > 0.5 for x in tops):
+            errs.append("top-column-misaligned:%s/%s"
+                        % (p["headingLeft"], [round(x - (p["headingLeft"] or 0), 2) for x in tops[:2]]))
         # every checkbox sits at the same height on its line, ticked ones
         # included (an in-flow tick gave those a baseline of their own)
         offs = [it["boxTop"] - it["textTop"] for it in by.values()]
@@ -642,6 +655,8 @@ with sync_playwright() as p:
           not task_has("nested-list-misaligned"), ";".join(errs))
     check("md_task_nested_task_text_matches_bullets",
           not task_has("nested-text-misaligned"), ";".join(errs))
+    check("md_task_top_checkbox_column_aligns",
+          not task_has("top-column-misaligned"), ";".join(errs))
     check("md_task_checkbox_rows_align",
           not task_has("checkbox-rows-misaligned"), ";".join(errs))
     check("md_task_tick_keeps_its_place", not task_has("tick-moved"), ";".join(errs))
@@ -666,6 +681,7 @@ with sync_playwright() as p:
           not [e for e in narrow_errs if any(t in e for t in (
               "label=", "bold-crushed", "wrap-not-hanging", "did-not-wrap",
               "nested-list-misaligned", "nested-text-misaligned",
+              "top-column-misaligned",
               "checkbox-rows-misaligned", "affordance", "pane-hscroll", "fixture-shape"))],
           ";".join(narrow_errs))
 
@@ -2113,6 +2129,54 @@ with sync_playwright() as p:
           body_contains("Binary file")
           and page.locator("button", has_text="Open with Default App").count() >= 1,
           "")
+    # 0.8.41 (spec-028 B3): one size format for every info card — below 1 MB
+    # in KB. The 4 KB fixture used to read "0.0 MB" here while the exe card
+    # in the same run said "133.5 KB".
+    bin_low = page.locator(".stat-host .stat-card").inner_text().lower()
+    check("binary_card_shows_kb_size",
+          "%.1f kb" % (4096 / 1024) in bin_low and " mb" not in bin_low,
+          bin_low[:120])
+    # 0.8.41 (spec-028 B1): at a 1280-wide window the two 165px buttons
+    # cannot hold "Open with Default App" on one line. text-wrap: balance
+    # breaks it into two even lines ("Open with" / "Default App"); before,
+    # "App" sat alone on line 2 (measured 108 / 24.4 on 0.8.40). The copy is
+    # untouched and a label that fits still renders on one line — checked
+    # with the zh label measured in a hidden clone of the button row (same
+    # width and font; the live DOM is not modified).
+    cdp.send("Emulation.setDeviceMetricsOverride",
+             {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+    time.sleep(0.8)
+    blines = page.evaluate(r"""(zhLabel) => {
+      const card = document.querySelector('.stat-host .stat-card');
+      if (!card) return null;
+      const btn = card.querySelector('.card-actions button.primary');
+      if (!btn) return null;
+      const measure = (node) => {
+        const g = document.createRange(); g.selectNodeContents(node);
+        return [...g.getClientRects()].filter(b => b.width > 1)
+          .map(b => Math.round(b.width * 10) / 10);
+      };
+      const tn = [...btn.childNodes].find(n => n.nodeType === 3 && n.nodeValue.trim());
+      const row = card.querySelector('.card-actions');
+      const clone = row.cloneNode(true);
+      clone.style.cssText = 'position:absolute;visibility:hidden;left:0;top:0;width:'
+        + row.getBoundingClientRect().width + 'px';
+      card.appendChild(clone);
+      const cb = clone.querySelector('button.primary');
+      cb.textContent = zhLabel;
+      const zh = measure(cb.firstChild);
+      clone.remove();
+      return { wrap: getComputedStyle(btn).textWrap, lines: tn ? measure(tn) : null,
+               zhLines: zh, btnW: Math.round(btn.getBoundingClientRect().width * 10) / 10 };
+    }""", "用默认应用打开")
+    cdp.send("Emulation.clearDeviceMetricsOverride")
+    time.sleep(0.3)
+    check("binary_card_primary_button_balanced",
+          blines is not None and blines["lines"] is not None and len(blines["lines"]) == 2
+          and abs(blines["lines"][0] - blines["lines"][1]) <= 0.3 * max(blines["lines"])
+          and blines["zhLines"] is not None and len(blines["zhLines"]) == 1
+          and str(blines["wrap"]).startswith("balance"),
+          str(blines))
     m_html = menu_ids_of(tree_menu("index.html"))
     m_url = menu_ids_of(tree_menu("example.url"))
     check("handoff_tree_browser", "browser" in m_html and "browser" in m_url

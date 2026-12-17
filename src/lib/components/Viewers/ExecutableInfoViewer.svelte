@@ -27,6 +27,7 @@
     runProjectShortcut,
   } from "$lib/services/tauri";
   import { isShortcutName } from "$lib/services/viewerType";
+  import { formatFileSize } from "$lib/services/fileSize";
   import { toast } from "$lib/stores/toastStore.svelte";
   import { t, tf, rt } from "$lib/i18n/t.svelte";
 
@@ -37,12 +38,9 @@
   // in practice it is rebuilt per file anyway.
   const isShortcut = $derived(isShortcutName(tab.relativePath));
   const name = $derived(tab.relativePath.split("/").pop() ?? tab.relativePath);
+  // One size format for every info card (spec-028 B3).
   const sizeText = $derived(
-    tab.sizeBytes === undefined
-      ? null
-      : tab.sizeBytes >= 1048576
-        ? `${(tab.sizeBytes / 1048576).toFixed(1)} MB`
-        : `${(tab.sizeBytes / 1024).toFixed(1)} KB`,
+    tab.sizeBytes === undefined ? null : formatFileSize(tab.sizeBytes),
   );
   const modifiedText = $derived(
     tab.modifiedMs ? new Date(tab.modifiedMs).toLocaleString() : null,

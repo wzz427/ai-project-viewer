@@ -357,6 +357,12 @@ input {
   min-width: 150px;
   padding: 8px 18px;
   font-size: var(--text-base);
+  /* A label that must wrap breaks into lines of even length (spec-028 B1,
+     owner 2026-12-17 "按推荐来，开工"): at a 1280-wide window the two
+     165px buttons cannot hold "Open with Default App" on one line, and the
+     plain wrap left "App" alone on the second line. balance never forces a
+     break — a label that fits (「用默认应用打开」, "Run") stays on one line. */
+  text-wrap: balance;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-overlay);

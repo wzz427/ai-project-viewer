@@ -10,11 +10,14 @@
   import { openWithDefaultApp, revealInExplorer } from "$lib/services/tauri";
   import { toast } from "$lib/stores/toastStore.svelte";
   import { t, tf, rt } from "$lib/i18n/t.svelte";
+  import { formatFileSize } from "$lib/services/fileSize";
 
   let { rootPath, tab }: { rootPath: string; tab: RuntimeTab } = $props();
 
-  const sizeMb = $derived(
-    tab.sizeBytes === undefined ? null : (tab.sizeBytes / 1048576).toFixed(1),
+  // One size format for every info card (spec-028 B3): a 4 KB file reads
+  // "4.0 KB", not "0.0 MB".
+  const sizeText = $derived(
+    tab.sizeBytes === undefined ? null : formatFileSize(tab.sizeBytes),
   );
 
   let launching = $state(false);
@@ -57,7 +60,7 @@
     <div class="stat-card">
       <p class="card-title">{tab.relativePath}</p>
       <p class="card-note">{t("viewer.binaryNote")}</p>
-      {#if sizeMb !== null}<p class="card-note">{sizeMb} MB</p>{/if}
+      {#if sizeText !== null}<p class="card-note">{sizeText}</p>{/if}
       <div class="card-actions">
         <button class="primary" onclick={launchDefault} disabled={launching}>
           {launching ? t("viewer.openingBtn") : t("viewer.openDefaultAppBtn")}
@@ -69,7 +72,7 @@
     <div class="stat-card">
       <p class="card-title">{tab.relativePath}</p>
       <p class="card-note">{t("viewer.tooLarge")}</p>
-      {#if sizeMb !== null}<p class="card-note">{sizeMb} MB</p>{/if}
+      {#if sizeText !== null}<p class="card-note">{sizeText}</p>{/if}
       <div class="card-actions">
         <button class="primary" onclick={launchDefault} disabled={launching}>
           {launching ? t("viewer.openingBtn") : t("viewer.openDefaultAppBtn")}
