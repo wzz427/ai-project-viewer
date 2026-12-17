@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Round-3 acceptance fixes regression (owner 2026-10-02, four items).
-1 update button at far right of the top bar; 2 pdf text selection via
-text layer; 3 task-list cursor/pointer-events; 4 right-click Copy.
+1 update button at the right end of the top bar (12px inset since 0.8.40);
+2 pdf text selection via text layer; 3 task-list cursor/pointer-events;
+4 right-click Copy.
 Run: pywork python scripts\\e2e\\acceptance-r3.py
 """
 import os
@@ -44,11 +45,14 @@ def main():
         pg.wait_for_selector(".file-tree", timeout=25000)
         pg.wait_for_timeout(700)
 
-        # --- 1. update button far right of the top bar ---
+        # --- 1. update button at the right end of the top bar ---
+        # 0.8.40: "at the right end" now means 12px (the bar's --tab-pad)
+        # inside the window edge — flush (0px) until 0.8.39; the owner asked
+        # for the edge room on 2026-12-17.
         bar = pg.locator(".project-tabs").bounding_box()
         btn = pg.locator(".update-btn").bounding_box()
-        check("update button sits at far right of top bar",
-              btn and bar and abs((btn["x"] + btn["width"]) - (bar["x"] + bar["width"])) < 4,
+        check("update button sits at right end of top bar, 12px inset",
+              btn and bar and abs((bar["x"] + bar["width"]) - (btn["x"] + btn["width"]) - 12) < 1.5,
               f"btn right={btn and btn['x']+btn['width']}, bar right={bar and bar['x']+bar['width']}")
         add = pg.locator("button[aria-label='Add project']").bounding_box()
         check("add button stays next to tabs (left of update)",

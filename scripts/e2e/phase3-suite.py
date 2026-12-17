@@ -2692,18 +2692,31 @@ with sync_playwright() as p:
     # p8_exe_info_viewer is still on screen here, so a bare
     # wait_for_selector(".stat-card …") returns at once on the OLD card —
     # the first run of this guard read demo.exe's card (a race in the guard,
-    # not a product fault). lnk_card_on_screen() doubles as the interlock
-    # for every Run click below: the exe card's Run has NO Rust dry-run gate
-    # (run-live-check.py needs real exe launches under AIV_TEST_PROJECT), so
-    # Run is never clicked unless the card is proven to be the shortcut's.
-    def lnk_card_on_screen():
-        return page.evaluate("""() => {
+    # not a product fault). stat_card_on_screen() doubles as the interlock
+    # for every Run click below: Run is never clicked unless the card on
+    # screen is proven to be the one under test. Until 0.8.39 the exe card's
+    # Run had NO Rust dry-run gate, so that discipline was the only thing
+    # between a mis-click and the REAL fixture console (lessons L59); since
+    # 0.8.40 run.rs dry-runs the exe verb under the test launcher too — the
+    # gate is the safety net, the interlock stays the rule.
+    def stat_card_on_screen(name, kind):
+        return page.evaluate("""([name, kind]) => {
           const tab = document.querySelector('.file-tab.active .name');
           const card = document.querySelector('.stat-host .stat-card');
           return !!tab && !!card
-              && tab.innerText.trim().toLowerCase() === 'demo.lnk'
-              && card.innerText.toLowerCase().includes('windows shortcut');
-        }""")
+              && tab.innerText.trim().toLowerCase() === name
+              && card.innerText.toLowerCase().includes(kind);
+        }""", [name, kind])
+
+    def lnk_card_on_screen():
+        return stat_card_on_screen("demo.lnk", "windows shortcut")
+
+    def click_exe_run():
+        """Run on the card — only when it is demo.exe's own card."""
+        if not stat_card_on_screen("demo.exe", "windows executable"):
+            return False
+        page.locator(".stat-card .card-actions button").first.dispatch_event("click")
+        return True
 
     def click_lnk_run():
         """Run on the card — only when it is the shortcut's card."""
@@ -2758,6 +2771,7 @@ with sync_playwright() as p:
     clicked = click_lnk_run()
     time.sleep(1.5)
     launched = os.path.exists(marker)
+    lnk_gate_proven = clicked and not launched
     if launched:
         os.remove(marker)
     check("spec027_lnk_trusted_run_dry_run",
@@ -2765,6 +2779,39 @@ with sync_playwright() as p:
           and page.locator(".dialog").count() == 0
           and page.locator(".toast").count() == 0 and not launched,
           f"clicked={clicked} marker={launched}")
+
+    # 0.8.40 — the exe verb dry-runs under the test launcher as well (run.rs
+    # launch_executable), and this arm pins THAT gate: still trusted, so the
+    # frontend gate lets the click through; no dialog, no toast, the button
+    # comes back, and no demo.exe process exists. Both verbs read the SAME
+    # gate function, so the click below happens only after the windowless
+    # shortcut arm just proved it active in this process — demo.exe is a
+    # real console program, the shortcut's target is not. The process list
+    # is read by name and never acted on by name (zero-disturbance red
+    # line): a stray is reported with its PID, that is all.
+    open_file("demo.exe")
+    page.wait_for_function(
+        "() => { const c = document.querySelector('.stat-host .stat-card');"
+        " return !!c && c.innerText.toLowerCase().includes('windows executable'); }",
+        timeout=4000)
+    time.sleep(0.3)
+    clicked = click_exe_run() if lnk_gate_proven else False
+    time.sleep(1.5)
+    import psutil
+    stray = [p.pid for p in psutil.process_iter(["name"])
+             if (p.info["name"] or "").lower() == "demo.exe"]
+    exe_btn = page.evaluate("""() => {
+      const b = document.querySelector('.stat-card .card-actions button');
+      return { text: b.innerText.trim(), disabled: b.disabled };
+    }""")
+    check("p8_exe_card_run_dry_run",
+          lnk_gate_proven and clicked
+          and page.locator(".dialog").count() == 0
+          and page.locator(".toast").count() == 0
+          and not stray
+          and exe_btn["text"] == "Run" and not exe_btn["disabled"],
+          f"gate_proven={lnk_gate_proven} clicked={clicked} stray demo.exe pids={stray} btn={exe_btn}")
+    open_file("demo.lnk")  # active tab back to what this block leaves
 
     # §119 failure path of the shortcut verb: trusted + the .lnk itself
     # vanished before the click -> centered dialog naming the reason.

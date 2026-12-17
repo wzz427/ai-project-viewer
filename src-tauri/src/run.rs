@@ -155,10 +155,27 @@ fn run_executable_inner(root_path: &str, rel: &str) -> Result<(), String> {
     if ext_of(&exe) != "exe" {
         return Err(format!("Not an executable: {rel} (Run covers .exe only, §123)"));
     }
+    launch_executable(exe, Path::new(root_path), e2e_dry_run_is_active())
+}
+
+/// Launch half of exe Run. `dry_run` skips the spawn and nothing else — the
+/// e2e dry-run gate (handoff.rs), on the shortcut verb since spec-027 D6
+/// and on this one since 0.8.40. Why in the verb and not only in the
+/// guards: the suite's exe card has the same markup as every other stat
+/// card, and a guard that clicked its Run by mistake used to start the
+/// REAL fixture — a console window on the owner's desktop that waits for
+/// Enter forever (the race lessons L59 was written for). Under the test
+/// launcher nothing can launch now, whatever a guard clicks. Script Run
+/// deliberately stays real under the launcher: run-live-check.py (spec-008
+/// D9, manual-only) proves the visible console through it.
+fn launch_executable(exe: PathBuf, root: &Path, dry_run: bool) -> Result<(), String> {
+    if dry_run {
+        return Ok(());
+    }
     let cwd = exe
         .parent()
         .map(Path::to_path_buf)
-        .unwrap_or_else(|| Path::new(root_path).to_path_buf());
+        .unwrap_or_else(|| root.to_path_buf());
     spawn_visible(&exe, &[], &cwd)
 }
 
@@ -441,6 +458,20 @@ mod tests {
         // and validation runs BEFORE the gate: a missing shortcut still errs
         let dir = tempfile::tempdir().unwrap();
         assert!(resolve_shortcut(dir.path(), "gone.lnk").is_err());
+    }
+
+    /// 0.8.40: the exe verb's dry-run gate — same contract as the shortcut
+    /// one. The path does not exist, so a broken gate falls through to the
+    /// spawn and comes back Err ("Cannot start …"): the test fails instead
+    /// of opening anything. The second assertion is the control that the
+    /// same call DOES reach the spawn once the gate is off.
+    #[test]
+    fn executable_dry_run_never_spawns() {
+        let ghost = PathBuf::from(r"C:\aiv-does-not-exist\ghost.exe");
+        let root = Path::new(r"C:\aiv-does-not-exist");
+        assert!(launch_executable(ghost.clone(), root, true).is_ok());
+        let err = launch_executable(ghost, root, false).unwrap_err();
+        assert!(err.contains("Cannot start"), "{err}");
     }
     /// A truly windowless spawn has NO console, so the host's interactive
     /// stdin hits EOF instantly and /K exits on its own — exactly the §118

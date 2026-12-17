@@ -204,6 +204,14 @@
     background: var(--bg);
     overflow-x: auto;
     flex-shrink: 0;
+    /* End inset (0.8.40): the bar keeps --tab-pad at its right end — the
+       same breathing room the first tab has on the left — so the Update
+       button no longer sits flush on the window edge (0.8.21 → 0.8.39,
+       flagged by the 0.8.39 visual review; owner 2026-12-17 「全部处理掉」).
+       On the scroll container, not on the button: a scroll container's
+       end padding is part of its scrollable area, so the inset is still
+       there when the strip overflows and is scrolled to its end. */
+    padding-inline-end: var(--tab-pad);
     /* No scrollbar on either tab strip (0.7.18 fix, restored by spec-025
        D5 — that fix shipped from an uncommitted tree and never reached
        git). Scrolling still works: wheel via wheelScrollsX, Shift+wheel,

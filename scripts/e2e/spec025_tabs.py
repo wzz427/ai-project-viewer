@@ -46,6 +46,10 @@ LONG_FILES = ["a-very-long-file-name-number-%02d.md" % i for i in range(1, 15)]
 TEN_NAMES = ["MyProxy", "QuantTrading", "AgentZero", "AgentCopernicus",
              "WordsStudy", "ListeningMaster", "VoicePrompt", "DataPipeline",
              "NoteArchive", "ScratchPad"]
+# The project bar's end inset = --tab-pad (0.8.40: the Update button used to
+# sit flush on the window edge). Read from the bar in TABS_GEO; pinned here
+# so a stray style change cannot move the button silently.
+END_INSET = 12
 
 
 def rmtree(path):
@@ -153,6 +157,7 @@ TABS_GEO = """() => {
              stripL: sr.left, stripR: sr.right, stripH: sr.height,
              scrollW: strip.scrollWidth, clientW: strip.clientWidth,
              scrollLeft: strip.scrollLeft,
+             padEnd: parseFloat(getComputedStyle(strip).paddingInlineEnd),
              sbw: getComputedStyle(strip).scrollbarWidth,
              htmlSbw: getComputedStyle(document.documentElement).scrollbarWidth,
              tabs,
@@ -195,6 +200,26 @@ def take_shots(pg, tag):
             path=os.path.join(SHOTS, "%s-%s-top.png" % (tag, theme)),
             clip={"x": 0, "y": 0, "width": inner_w, "height": 150})
     set_theme(pg, "paper")
+
+
+def corner_shot(pg, tag):
+    """Top-right corner at native resolution: the Update button and the
+    bar's end inset (visual-review evidence for 0.8.40)."""
+    if not SHOTS:
+        return
+    os.makedirs(SHOTS, exist_ok=True)
+    inner_w = pg.evaluate("() => window.innerWidth")
+    pg.screenshot(
+        path=os.path.join(SHOTS, "%s-corner.png" % tag),
+        clip={"x": inner_w - 420, "y": 0, "width": 420, "height": 90})
+
+
+def update_inset_ok(g):
+    """Both bar-end controls sit inside the bar, and the Update button's
+    right edge is exactly END_INSET from the bar's right edge."""
+    return (g["add"]["r"] <= g["upd"]["l"] + 0.5
+            and abs(g["padEnd"] - END_INSET) < 0.5
+            and abs(g["stripR"] - g["upd"]["r"] - END_INSET) < 1)
 
 
 def scenario_three(pg, check, roots):
@@ -291,11 +316,12 @@ def scenario_three(pg, check, roots):
               [round(t["nameW"], 2) for t in g["tabs"]]))
 
     check("spec025_plus_and_update_in_strip",
-          g["add"]["r"] <= g["stripR"] + 0.5 and g["upd"]["r"] <= g["stripR"] + 0.5
-          and abs(g["upd"]["r"] - g["stripR"]) < 1
+          update_inset_ok(g)
           and g["add"]["svgW"] >= 15 and g["add"]["svgH"] >= 15
           and g["upd"]["w"] > 60,
-          str({"add": g["add"], "upd": g["upd"], "stripR": g["stripR"]}))
+          str({"add": g["add"], "upd": g["upd"], "stripR": g["stripR"],
+               "padEnd": g["padEnd"]}))
+    corner_shot(pg, "tabs3")
 
     # 0.7.18 fix restored (D5): no scrollbar on the viewport or either strip.
     f = g["file"]
@@ -383,7 +409,8 @@ def scenario_squeeze(pg, check):
     time.sleep(0.5)
     g = pg.evaluate(TABS_GEO)
     ws = [t["w"] for t in g["tabs"]]
-    room = g["clientW"] - g["add"]["w"] - g["upd"]["w"]
+    # the bar's end inset (0.8.40) is not tab room
+    room = g["clientW"] - g["padEnd"] - g["add"]["w"] - g["upd"]["w"]
     expected = min(160.0, room / len(ws))
     check("spec025_many_projects_shrink_equally",
           len(ws) == 10 and expected < 159
@@ -399,11 +426,11 @@ def scenario_squeeze(pg, check):
                   for t in g["tabs"]),
           "long box=%.1f text=%.1f" % (long["nameW"], long["textW"]))
     check("spec025_squeeze_keeps_plus_and_update",
-          g["add"]["r"] <= g["stripR"] + 0.5 and g["upd"]["r"] <= g["stripR"] + 0.5
-          and abs(g["upd"]["r"] - g["stripR"]) < 1
+          update_inset_ok(g)
           and g["add"]["svgW"] >= 15 and g["add"]["svgH"] >= 15
           and g["upd"]["w"] > 60,
-          str({"add": g["add"], "upd": g["upd"], "stripR": g["stripR"]}))
+          str({"add": g["add"], "upd": g["upd"], "stripR": g["stripR"],
+               "padEnd": g["padEnd"]}))
     take_shots(pg, "tabs10")
 
 
@@ -435,6 +462,24 @@ def scenario_overflow(pg, check):
           g["sbw"] == "none" and 150 < after <= 200.5 and abs(back) < 1,
           "sbw=%s scrollLeft 0 -> %s -> %s" % (g["sbw"], after, back))
 
+    # 0.8.40: the bar's end inset is a PADDING of the scroll container, so
+    # it scrolls with the content — scrolled to the very end the Update
+    # button keeps its 12px instead of landing flush on the window edge.
+    end = pg.evaluate("""() => {
+        const s = document.querySelector('.project-tabs');
+        s.scrollLeft = s.scrollWidth;
+        const r = s.getBoundingClientRect();
+        const u = s.querySelector('.update-btn').getBoundingClientRect();
+        return { stripR: r.right, updR: u.right, atEnd: s.scrollWidth - s.clientWidth - s.scrollLeft };
+    }""")
+    check("spec025_update_keeps_end_inset_at_scroll_end",
+          abs(end["atEnd"]) < 1 and abs(end["stripR"] - end["updR"] - END_INSET) < 1,
+          str(end))
+    if SHOTS:
+        os.makedirs(SHOTS, exist_ok=True)
+        pg.screenshot(path=os.path.join(SHOTS, "tabs30-end.png"))
+        corner_shot(pg, "tabs30-end")
+
 
 def run(check):
     """Launch the three instances in turn. `check(name, ok, detail)` is the
@@ -463,7 +508,7 @@ def run(check):
 if __name__ == "__main__":
     # Every guard must have run: a scenario that raises mid-way must not
     # pass as "no failures".
-    EXPECTED = 18  # 13 (3 projects) + 3 (squeeze) + 2 (overflow)
+    EXPECTED = 19  # 13 (3 projects) + 3 (squeeze) + 3 (overflow)
     results, FAIL = {}, []
 
     def _check(name, ok, detail=""):

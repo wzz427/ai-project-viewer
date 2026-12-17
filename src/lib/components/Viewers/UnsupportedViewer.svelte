@@ -14,7 +14,7 @@
   let { rootPath, tab }: { rootPath: string; tab: RuntimeTab } = $props();
 
   const sizeMb = $derived(
-    tab.sizeBytes ? (tab.sizeBytes / 1048576).toFixed(1) : null,
+    tab.sizeBytes === undefined ? null : (tab.sizeBytes / 1048576).toFixed(1),
   );
 
   let launching = $state(false);
@@ -57,7 +57,7 @@
     <div class="stat-card">
       <p class="card-title">{tab.relativePath}</p>
       <p class="card-note">{t("viewer.binaryNote")}</p>
-      <p class="card-note">{sizeMb} MB</p>
+      {#if sizeMb !== null}<p class="card-note">{sizeMb} MB</p>{/if}
       <div class="card-actions">
         <button class="primary" onclick={launchDefault} disabled={launching}>
           {launching ? t("viewer.openingBtn") : t("viewer.openDefaultAppBtn")}
@@ -69,7 +69,7 @@
     <div class="stat-card">
       <p class="card-title">{tab.relativePath}</p>
       <p class="card-note">{t("viewer.tooLarge")}</p>
-      <p class="card-note">{sizeMb} MB</p>
+      {#if sizeMb !== null}<p class="card-note">{sizeMb} MB</p>{/if}
       <div class="card-actions">
         <button class="primary" onclick={launchDefault} disabled={launching}>
           {launching ? t("viewer.openingBtn") : t("viewer.openDefaultAppBtn")}

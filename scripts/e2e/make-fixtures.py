@@ -20,15 +20,31 @@ import io
 import os
 import random
 
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
-
 LINE = ("Page {p} line {l}: The quick brown fox jumps over the lazy dog. "
         "Pack my box with five dozen liquor jugs.")
 LINES_PER_PAGE = 12
 
 
+def pdf_libs():
+    """reportlab, imported where it is used — the module must stay importable
+    without it. handoff_fixtures() and the spec-020 literals below are needed
+    on machines where the PDF library is missing (pywork had none from at
+    least 2026-11-08 to 2026-12-17); a top-level import used to fail the
+    WHOLE script at load (0.8.39 round: the shortcut fixtures had to be built
+    through a stub). Only the PDF jobs require the library; they call this
+    first, before anything is written or deleted."""
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas
+    except ImportError as e:
+        raise SystemExit(
+            "this interpreter has no reportlab — the PDF fixtures need it "
+            "(python -m pip install reportlab): %s" % e)
+    return A4, canvas
+
+
 def text_pdf(path, pages, header=None):
+    A4, canvas = pdf_libs()
     c = canvas.Canvas(path, pagesize=A4)
     w, h = A4
     for p in range(1, pages + 1):
@@ -47,6 +63,7 @@ def scan_pdf(path, pages, seed=42):
     # incompressible; 2px blocks + q40 at 150dpi-ish hits the range).
     from PIL import Image
     from reportlab.lib.utils import ImageReader
+    A4, canvas = pdf_libs()
     rng = random.Random(seed)
     c = canvas.Canvas(path, pagesize=A4)
     w, h = A4
@@ -148,6 +165,7 @@ def spine_pdf(path):
     below a sparse author band (0.8.9 select-everything trap: the spine's
     tall bbox gave it a page-scale row-merge radius, and the whitespace
     band had no real rows to clamp onto)."""
+    A4, canvas = pdf_libs()
     c = canvas.Canvas(path, pagesize=A4)
     w, h = A4
     c.saveState()
@@ -183,9 +201,11 @@ def _w(root, rel, text, encoding="utf-8", bom=False):
             f.write(text.encode(encoding))
 
 
-# spec-020 fixtures. Pure-literal module constants on purpose: on machines
-# without reportlab the files are materialized by ast-extracting these
-# literals (no import of this module), so they must stay plain strings.
+# spec-020 fixtures. Plain-literal module constants on purpose: they were
+# once materialized by ast-extracting these literals on a machine without
+# reportlab. Since 2026-12-17 the module imports without the library
+# (pdf_libs is lazy), so importlib is enough — the literals stay plain
+# strings all the same.
 # phase3 asserts: >=4 .katex-display, inline .katex present, 3 rendered
 # diagrams, currency/escaped dollars literal, python fence still colored.
 MATH_MERMAID_DEMO = r"""# Math & Diagrams Demo (spec-020)
@@ -303,6 +323,7 @@ def rebuild_project(root):
     (git-suite's third instance)."""
     import shutil as _sh
 
+    pdf_libs()  # fail HERE, while the old tree is still intact
     _sh.rmtree(root, ignore_errors=True)
     os.makedirs(os.path.join(root, "data"))
     os.makedirs(os.path.join(root, "assets"))
@@ -450,6 +471,7 @@ def main():
     if existing and not args.force:
         raise SystemExit(f"refusing to overwrite {existing}; pass --force")
 
+    pdf_libs()
     text_pdf(os.path.join(args.target, "sample-10p-text.pdf"), 10)
     text_pdf(os.path.join(args.target, "sample-100p-text.pdf"), 100)
     spine_pdf(os.path.join(args.target, "sample-spine.pdf"))

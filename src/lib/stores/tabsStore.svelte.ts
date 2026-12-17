@@ -582,20 +582,26 @@ export async function reloadFile(rootPath: string, rel: string): Promise<boolean
   const revived = tab.deleted === true;
   tab.deleted = false;
 
-  if (tab.viewerType === "binary" || tab.viewerType === "unsupported") {
-    if (revived) tab.contentRev = (tab.contentRev ?? 0) + 1;
-    return revived;
-  }
-
-  if (tab.viewerType === "executable" || tab.viewerType === "media") {
+  if (!hasContentCacheChannel(tab)) {
+    // Stat cards — binary / too-large / executable / media: size and
+    // modified are runtime-only fields and a restored tab arrives without
+    // them, so every pass refills both from this one stat call (no bytes
+    // read). "Changed" means the file moved on disk SINCE the card had its
+    // numbers: the first fill of a restored card is not a change. Before
+    // 0.8.40 it reported one, and an exe/media card that was the active tab
+    // misfired the §82 "✓ … updated" toast on every startup and every
+    // switch back to its project. The verdict cards used to return here
+    // without a refill at all, which left a restarted binary/too-large card
+    // on a blank size.
     const modified = info.modified ?? undefined;
+    const hadStat = tab.sizeBytes !== undefined;
     const statChanged =
-      revived || tab.sizeBytes !== info.sizeBytes || tab.modifiedMs !== modified;
-    if (statChanged) {
-      tab.sizeBytes = info.sizeBytes;
-      tab.modifiedMs = modified;
-      tab.contentRev = (tab.contentRev ?? 0) + 1;
-    }
+      revived ||
+      (hadStat &&
+        (tab.sizeBytes !== info.sizeBytes || tab.modifiedMs !== modified));
+    tab.sizeBytes = info.sizeBytes;
+    tab.modifiedMs = modified;
+    if (statChanged) tab.contentRev = (tab.contentRev ?? 0) + 1;
     return statChanged;
   }
 
@@ -691,8 +697,24 @@ export function forgetTabs(rootPath: string) {
   delete tabsState.byRoot[rootPath];
 }
 
+/** Why a restored verdict tab is one. `unsupportedReason` is runtime-only
+ *  (never persisted — appState.ts's whitelist), but the persisted TYPE
+ *  already names the verdict: a "binary" tab is only ever created with
+ *  reason "binary" (openFile's binary guard) and "unsupported" only with
+ *  "huge" (the >20 MB guards in openFile / ensureContentLoaded). Deriving
+ *  it here keeps the two from ever disagreeing; before 0.8.40 nothing did,
+ *  and a restarted binary/too-large card fell through to the generic
+ *  "Cannot display this file." */
+function restoredUnsupportedReason(
+  viewerType: ViewerType,
+): RuntimeTab["unsupportedReason"] {
+  if (viewerType === "binary") return "binary";
+  if (viewerType === "unsupported") return "huge";
+  return undefined;
+}
+
 /** Session restore (Phase 4): adopt persisted tabs — identities and modes
- *  only; content is read lazily when a viewer mounts (ensureContentLoaded). */
+ * only; content is read lazily when a viewer mounts (ensureContentLoaded). */
 export function restoreTabs(
   rootPath: string,
   files: {
@@ -710,10 +732,20 @@ export function restoreTabs(
     // tab persisted as binary/unsupported whose extension is STAT-CARD
     // decided (a .lnk since 0.8.39) adopts the card instead of restoring as
     // the old dead-end binary card. Rule + rationale live with the routing table.
-    openFiles: files.map((f) => ({
-      ...f,
-      viewerType: rederivePersistedViewerType(f.relativePath, f.viewerType),
-    })),
+    // 0.8.40: verdict cards get their reason back, derived from the FINAL
+    // type so an upgraded .lnk tab carries no stale binary verdict; their
+    // size/modified return with the first content catch-up (reloadFile's
+    // stat-card branch), like every other stat card.
+    openFiles: files.map((f) => {
+      const viewerType = rederivePersistedViewerType(
+        f.relativePath,
+        f.viewerType,
+      );
+      const reason = restoredUnsupportedReason(viewerType);
+      return reason === undefined
+        ? { ...f, viewerType }
+        : { ...f, viewerType, unsupportedReason: reason };
+    }),
     activeFileRelativePath: activeRel,
   };
 }
