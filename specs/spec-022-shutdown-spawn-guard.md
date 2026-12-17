@@ -87,3 +87,4 @@
 - 测试:cargo **149/149**(+3:spawn_gate_refuses_when_session_ending[V1]/spawn_gate_error_is_not_git_missing[V2]/session_ending_is_false_on_a_running_machine[V3])+check 0/0+vitest 174/174+git-suite **33/33×2**(凡动 git.rs 必跑)+watcher-freeze-guard **PASS**(0/83,git_snapshot 路径发版前必跑)+phase3 **165 PASS×2** 零失败;freeze/update-watch/pdf 免跑(未触其域)。
 - 发布:0.8.33 三处 bump;staged 0.8.32→publishing;exe UTF-16 核 0.8.33 FOUND/0.8.32 absent;update.json 144B 无 BOM。
 - **下一动作=owner 验收(V4 人工)**:软件开着+激活项目有文件活动时真实重启一次→不再出现 git.exe 错误框;平时 git 徽标/面板/刷新照旧。**若重启仍弹 git.exe 错误框→归属 ZCode 等他方(排除法闭环),回报即查。**
+- **Done(2026-12-17,整体收口)**:owner 对挂账清仓批(spec-028)方案回「按推荐来，开工」——即其 §五 #2「2026-10-26 以来一直挂着"等验收"的条目整体收口」取默认;此前原话「已经更新了。你要验收的东西太多了,我也不好说,就先这样吧。」一并照录。**未逐项验**(使用中发现问题照常报)。 **V4(真机重启不再弹 git.exe 错误框)未专项验**:若关机屏再见该框,回报即查——归属他方则排除法闭环(§一)。

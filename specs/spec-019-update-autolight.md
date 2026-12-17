@@ -67,3 +67,4 @@
 - **改动**:`ProjectTabs.svelte` 的 `.project-tabs` 加 `padding-inline-end: var(--tab-pad)`(12px),依据见决策表 D5;按钮本身零改动,点亮态/忙碌态几何相同。
 - **守卫**(依据 D6):`spec025_tabs.py` 的 `spec025_plus_and_update_in_strip` / `spec025_squeeze_keeps_plus_and_update` 改判为「右缘距栏右缘 12 ± 1px、容器末尾内边距读数 = 12」;`spec025_many_projects_shrink_equally` 的可用宽度公式减去这段内边距;新增 `spec025_update_keeps_end_inset_at_scroll_end`(30 个项目溢出、滚到头,按钮仍留 12px);`acceptance-r3.py` 的「update button …」一条改判为 12px 内缩(±1.5px)。
 - **自测与终审**:见 docs/testing.md §4 的 0.8.40 条(与同版其余修复合并记)。
+- **Done(2026-12-17,整体收口)**:owner 对挂账清仓批(spec-028)方案回「按推荐来，开工」——即其 §五 #2「2026-10-26 以来一直挂着"等验收"的条目整体收口」取默认;此前原话「已经更新了。你要验收的东西太多了,我也不好说,就先这样吧。」一并照录。**未逐项验**(使用中发现问题照常报)。 覆盖 0.8.21(实战首验)与 0.8.40 增量两条验收路径,owner 均未逐条表态;「发布即点亮」自 0.8.22 起每轮发布 owner 都能点到亮起的按钮,间接佐证。
