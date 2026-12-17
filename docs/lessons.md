@@ -1,6 +1,6 @@
 # lessons —— 踩坑全集(只增不删;L 编号被别处引用,不重编不搬家)
 
-> ⚠️ **编号重号(2026-12-05 发现,未改)**:文末「e2e 里用 performance 资源计数…」「关机屏上的 git.exe…」「同串双写…」三条编成了 L31–L33,与 2026-10 的三条旧 L31–L33 重号(别处引用 L31–L33 时以**标题**为准)。为不再扩散,2026-12-05 起新条续 L51 往后编(L52+)。重编要同步全部引用,去处=下次把这批整批蒸馏进 history/ 时一并处理。
+> ✅ **重号已清(2026-12-17,挂账清仓批 spec-028 A4)**:文末「e2e 里用 performance 资源计数…」「关机屏上的 git.exe…」「同串双写…」三条 2026-11 曾误编成 L31–L33(与 2026-10 的三条旧 L31–L33 重号),现改为 **L64–L66**(条目位置不动,仍排在 L51 与 L52 之间;全文引用已同步)。**L31–L33 此后只指 2026-10 的三条**。高频坑速查=`docs/lessons-quickref.md`(只放指针,AGENTS.md 开机三步会扫)。
 
 > 一条合格的 lesson = **症状(真实报错字眼)+ 一句话根因 + 修法 + 判据**,不是叙事。
 > 记的时机:踩坑**当天**,独立 commit。高频坑(被坑 ≥2 次或一次代价大)→
@@ -405,27 +405,30 @@
 - **判据**:①对齐/偏移几个 px 的问题,**先量测后动手**(CDP 在页把 svg raster 到 canvas 算墨迹 bbox,或 getBoundingClientRect 比盒),别拿目测或模型口供定方向——视觉模型对 2-3px 偏移的方向判读会错(L45"4px 细条全翻车"同族,这次连方向都反);②修完必须回归量测确认(三钮同高),再走视觉模型出图终审;③潜伏缺陷常在被"第三者"打破对称时暴露:两枚图标错位 1.75px 挂了数周没人报,加第三枚立刻显眼——加东西时顺手量一下**左邻右舍**的几何,别只验新加的。
 - **出处**:owner 2026-10-31 对话报障(截图);修复随 0.8.18(.glyph inline-flex);phase3 加 header_icons_aligned 几何守卫(按钮高差+svg 中心差 <1px)封回归。
 
-### L31:e2e 里用 performance 资源计数当证据,两个静默陷阱——缓冲区 250 条上限溢出丢条目;playwright evaluate 带参函数忘传参恒 falsy 且不报错
+### L64:e2e 里用 performance 资源计数当证据,两个静默陷阱——缓冲区 250 条上限溢出丢条目;playwright evaluate 带参函数忘传参恒 falsy 且不报错
 
 - **症状一**(spec-020 懒加载守卫首跑):图明明渲染了,`performance.getEntriesByType('resource')` 里数 `mermaid`/`katex` 条目=0;单独探针同断言却是 1。**机理**:resource timing 缓冲区默认 250 条,整套 phase3 跑完实际 928 条,后加载的引擎 chunk 条目被静默丢弃。**修法**:套件开机 `performance.setResourceTimingBufferSize(10000)`(晚了没用,溢出的条目不补回)。
 - **症状二**(同一守卫):`page.evaluate("s => rs.filter(e => e.name.includes(s)).length")` 忘传第二参——不报错,s=undefined,`includes(undefined)` 恒 false,**计数恒 0**;更险的是「必须为 0」的守卫(纯文文档零加载)因此**空真**。**修法**:带参必传参;「必须为 0」类守卫要配一条「必须非 0」的姊妹断言(本轮=打开样例后必现两 chunk),单边 0 断言永远防不住自己坏。
 - **判据**:e2e 拿资源/网络计数当证据时:①长会话先扩缓冲区;②任何恒 0 结论先在已知非 0 的场景对拍一次。
 - **出处**:spec-020 phase3 守卫首跑 FAIL 两连,2026-11-08(0.8.24,testing 0.8.24 行踩坑档同步)。
+- **编号后记**:2026-11-08 编成 L31,与 2026-10 的旧 L31(覆盖视图寿命)重号;2026-12-17 改为 L64(挂账清仓批 A4),全文引用已同步。
 
-### L32:关机屏上的 `git.exe - Application Error (0xc0000142)` 框=有程序在"会话正在关"的窗口里拉子进程;后台自动 spawn 必须过会话闸,CREATE_NO_WINDOW 拦不住它
+### L65:关机屏上的 `git.exe - Application Error (0xc0000142)` 框=有程序在"会话正在关"的窗口里拉子进程;后台自动 spawn 必须过会话闸,CREATE_NO_WINDOW 拦不住它
 
 - **症状**:owner 2026-11-18 17:11 重启,「正在关闭 14 个应用」屏上骑一个 `git.exe - Application Error (0xc0000142)` 框关不掉,重启被卡(手机照片 17:12,System 1074=17:11:40 实锚)。
 - **机理**:0xc0000142(DLL 初始化失败)在「会话正在结束」窗口里对**任何新拉起的进程**确定性发生——加载器弹的系统错误框骑在关机屏上;`CREATE_NO_WINDOW` 只防控制台闪窗,**拦不住加载器的错误框**。ProjectViewer 的 watcher 链(文件变化→refreshGitNow→git_snapshot→spawn git)是这个窗口里最典型的自动触发者:关机时别的应用退出刷文件,正好喂事件。
 - **判据**:①见 0xc0000142 弹窗先问「谁在关机途中拉进程」,**别去修 git 本身**;②凡是「无人在场也会自动拉子进程」的后台路径,spawn 出口必须过会话闸(`GetSystemMetrics(SM_SHUTTINGDOWN)` 非零即拒绝;直 extern 零依赖,犯不着引 windows crate);用户动作触发的 spawn(run 按钮/移交/updater)不用加——关机途中没人点;③跳过时的错误**不得落入 NotFound 分支**,否则界面误报"git 未安装";④跳过态不落盘(本项目 git 快照零持久化,下次启动全量重读,无脏状态)。
 - **归因教训**:Windows 关机弹窗日志/Application Error/WER/RestartManager 常常全空或无父进程,**事发当场取不到归因**;正路=把自己的自动链修成"结构上不可能",复发即反证他方(本案第二嫌疑=ZCode,也常驻拉 git)。
 - **出处**:owner 2026-11-18 报障(照片);修复随 0.8.33(spec-022,git.rs spawn_gated);cargo +3 守卫封"拒绝且未建进程/Err 非 missing/真机非关机态常开"。
+- **编号后记**:2026-11-18 编成 L32,与 2026-10 的旧 L32($derived 先写后读)重号;2026-12-17 改为 L65(挂账清仓批 A4),全文引用已同步。
 
-### L33:「同串双写,拿 DOM 那条当断言代理」在权限边界处分叉——Tauri v2 原生 setTitle 要单独授权(core:default 不含 set-title),拒绝再被静默 catch 吞掉,守卫绿着把坏版发出去了
+### L66:「同串双写,拿 DOM 那条当断言代理」在权限边界处分叉——Tauri v2 原生 setTitle 要单独授权(core:default 不含 set-title),拒绝再被静默 catch 吞掉,守卫绿着把坏版发出去了
 
 - **症状**:0.8.34 发版当天 owner 截图「没看到版本号啊??」——原生标题栏光名字;phase3 守卫(document.title 全等)**PASS**,我据此报了"已发"。活体探针分窗口枚举:真主窗口标题=光名字,DOM 标题=带版本,两条通道各说各话。
 - **机理**:document.title 是纯 JS 改网页,零门槛;原生 `getCurrentWindow().setTitle()` 走 Tauri IPC **权限系统**,`core:default` **不含** `core:window:allow-set-title`(改动类窗口命令默认全不放行)→ 调用被拒→`.catch(() => {})` 静默吞→原生标题不动。「同串双写=可断言代理」这个设计假设只对无权限那条腿成立,代理与真值在权限边界处分叉,守卫恰好只盯着代理。
 - **判据**:①凡「双写/代理断言」,必问两条通道**机制是否相同**——差一个权限、一层 IPC 就会分叉;守卫必须直断**用户真看到的那个**(本案=win32 GetWindowTextW 枚举 pid 窗口直读原生标题,DOM 断言降为副检);②Tauri v2 每个 window API 方法**独立授权**,改动类(set-title/set-size/set-position…)不在 default 包里,新用必查 capabilities/default.json;③`.catch(() => {})` 是把守卫盲区焊死的帮凶——后台失败的 catch 至少 diagEvent 留痕,别让"绿守卫"替你作证;④探针识别窗口别拿"第一个可见窗"当主窗——隐藏启动下那是 `-siw` 垫窗,要按标题前缀过滤。
 - **出处**:owner 2026-11-18 截图报障(0.8.34 标题栏无版本);修复随 0.8.35(spec-023 返修轮:capabilities 授 set-title+失败 diagEvent+守卫改 native/dom 双断言);干预实验实锤=加权限重建后原生标题当场翻转带版本。
+- **编号后记**:2026-11-18 编成 L33,与 2026-10 的旧 L33(notify rename 单事件)重号;2026-12-17 改为 L66(挂账清仓批 A4),全文引用已同步。
 
 ### L52:`$state` 仓里读回的是代理对象——"新建→存入→原样返回"的那份永不相等,身份核对把第一次结果当过期丢弃;**vitest 里 `$state` 不走代理,这类 bug 单测永远绿**(2026-12-05 spec-025 轮 git 图标)
 

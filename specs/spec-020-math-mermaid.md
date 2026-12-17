@@ -64,7 +64,7 @@
   (含 `$` 即触发;货币文档会空拉一次引擎,输出仍正确,接受)。
 - **首跑照出的实现 bug**:懒装插件只接进「新建」渲染器,首开公式文档的查看器实例
   建于加载前,chunk 拉了公式却不渲染——修=ensureMath 对在用实例补装(WeakSet 幂等)。
-- **首跑照出的套件坑 ×2**(记 lessons L31):performance resource timing 默认 250 条
+- **首跑照出的套件坑 ×2**(记 lessons L64):performance resource timing 默认 250 条
   缓冲区溢出静默丢条目(套件开机扩到 10000);playwright evaluate 带参函数忘传参
   恒 0 且「必须为 0」守卫空真(补「必须非 0」姊妹断言防自坏)。
 - **视觉裁判 minor nit 不追**:错误块警示行用 --md-muted 偏淡,D14 有 --danger
