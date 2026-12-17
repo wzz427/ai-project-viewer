@@ -8,24 +8,28 @@
 
 ## 当前清单
 
-(本轮 = **挂账清仓批·第 2 段(0.8.41 小修)**。方案、盘点与分段顺序在 `specs/spec-028-debt-sweep.md`,状态在
-`specs/INDEX.md` 那一行;这里只放下一步的执行。第 1 段账本 2026-12-17 夜已做完并清段,自核数字全在 spec-028 §六。)
+(本轮 = **挂账清仓批·第 4 段(Git 对比视图行内高亮,0.8.42)**。方案与分段顺序在 `specs/spec-028-debt-sweep.md`,
+各项状态以它的 §七「结果对照」为准;这里只放下一步的执行。第 1 段账本、第 2 段 0.8.41 已于 2026-12-17 夜做完并清段。)
 
-1. 读 owner 有没有新回话。**暖纸底选不选、四类动作(删文件 / 弹窗 / 全量基准 / 正式打包)行不行——没回话就不动那一步**;
-   其余照本清单往下做。第 0 件仍开着:备份库是公开的,等 owner 改 Private(每次汇报置顶提一句,不催)。
-2. 第 2 段·0.8.41(依据 spec-028 §一 B1 / B2 / B3 / F1,判据 V6 / V7 / V8 / V14;动手前先读现码再定具体改法):
-   - B1 二进制 / 超大卡主按钮「Open with Default App」两行折匀——`text-wrap: balance`,**文案不动**;
-     守卫 = 1280 宽下两行、两行宽度差 ≤ 30%,中文标签仍一行(V6)。
-   - B2 待办清单顶层复选框列左缘与标题 / 段落左缘齐平(0 ± 0.5px),偏移改成与嵌套层同源于 `--task-box` / `--task-gap`;
-     先在现构建上量出那约 3px 的红,再改;嵌套层既有守卫照绿(V7)。
-   - B3 三张信息卡(Unsupported / Executable / Media)共用一个文件大小格式化函数(新纯函数 + vitest:
-     999B→"1.0 KB"、1536→"1.5 KB"、1.5 MB→"1.5 MB"、0→"0.0 KB");e2e 恢复出的二进制卡显示 KB(V8)。
-   - F1 在测试实例里注入「暖纸底」样式,出「现状 vs 暖纸」对比截图 2–3 张交 owner 选;**不选就不动产品代码**。
-   - 守卫数量按改动大小配(testing.md §2.3 第 8 条);每条新守卫先在未修构建上跑红再转绿。
-3. 验证与发版:svelte-check + vitest → `pnpm tauri build --no-bundle` → phase3 / acceptance-r3 / recent-suite(串行)
-   → 视觉终审(c2v-reviewer,给改前对照图)→ 源码 + 版本号先提交 → `publish-experience.ps1` → 推备份核 0
-   → 账(testing §4 / handoff / spec-028 §六 / 需求文档 §197 审计行)。
-4. 第 3 段起(测试基建 / Git 面板 / 打包清理)**不进本清单**:第 2 段做完回交接页接主线,再开下一轮清单。
-5. 每段汇报只给 owner **一个**抬眼能判断的检查点(`docs/how-to-report.md` 写法规矩最后一条)。
+1. 读 owner 有没有新回话。**四类动作(删文件 / 弹窗 / 全量基准 / 正式打包)没回话就不动那一步**——批内还剩:
+   C1 脚本 Run 加闸那一次约 15 秒的控制台弹窗、C2 全量基准(约 1.5 小时机时)、E1 重打离线安装包、E2 删两个旧安装包
+   与临时残留。备份库改 Private 仍开着(只有 owner 能做;每次汇报置顶提一句,不催)。
+2. 第 4 段·D1(依据 spec-028 §一 D1,判据 V11;owner 已取默认「做」)。方案 = 每对旧行 / 新行做**前后缀裁剪**,中段加底色;
+   不做字符级 diff(长行上 O(n²),真实改动的中段本来就短):
+   - `services/diffSideBySide.ts` 加纯函数 `intraLineSpans(a, b)`:公共前后缀裁掉,代理对(surrogate)边界各退一个单位,
+     返回两侧 `{start, end}`(start === end = 没有要标的);vitest:典型行对 / 纯增 / 纯删 / 一行两处改动合为一段 / 相同 /
+     emoji 边界 / 两条 2 万字的行 50ms 内算完。
+   - `DiffViewer.svelte`:`$derived` 里只对 `kind === "mod"` 且两侧都有的行算一次,每侧切成三段;中段为空的那侧不切;
+     模板里三段并排写在同一行(中间不留空白,`white-space: pre-wrap` 会把它显形);截断分支(too-large)一行都不渲染。
+   - CSS:`.cell .mark` = `color-mix(in srgb, var(--git-del-bg) 45%, var(--git-d))`,`.cell.new .mark` 换成 add 那一对
+     (按 `--text` 算过对比度 4.9 / 5.3)。
+   - 守卫**已写好并跑过红**(留在工作区未提交,随 D1 源码一起提交):git-suite `git_diff_intra_line_marks`
+     (0.8.41 构建上 FAIL:`marks=[]`,其余 33 条照绿);`git_diff_guard_too_large` 加了「没有任何行」。
+   - 顺序:改码 → check + vitest → 版本号四处 0.8.42 → `pnpm tauri build --no-bundle` → git-suite(34)+ phase3(218)
+     + acceptance-r3 + recent-suite 串行 → 截图给视觉终审(**提示里写明临时输出目录、禁止在仓库里建文件;跑完看 git status 有没有 out/**)
+     → 提交源码 → `publish-experience.ps1` → 账(testing §4 / architecture / V1.5 §197+新节 / spec-028 §六与 §七 / handoff / INDEX)
+     → 推备份核 0。
+3. 第 3、5 段**不进本清单**(都要 owner 回话);第 4 段做完回交接页接主线,再开下一轮清单。
+4. 汇报只给 owner **一个**抬眼能判断的检查点(`docs/how-to-report.md` 写法规矩最后一条),待他定的四件一次列全。
 
-(上一轮 = 挂账清仓批·第 1 段账本,2026-12-17 夜做完并清空。)
+(上一轮 = 挂账清仓批·第 2 段 0.8.41,2026-12-17 夜做完并清空。)
