@@ -28,14 +28,13 @@
 
 ## 一、现在在哪(最新在上)
 
-### 2026-12-17 · 快捷方式(.lnk)点按钮不启动——已诊断,方案已呈报,**等 owner 确认后开工**(未动产品代码)
+### 2026-12-17 · 0.8.39 快捷方式(.lnk)点了能启动——已发体验渠道,等 owner 验收(spec-027 InTest)
 
-- **报障**:owner 截图(VoicePrompt 根目录 `口述评阅.lnk` 的二进制卡片,红框圈「Open with Default App」)「这种点 link 文件应该和点 exe 文件一样,都是应该我点击这个按钮能够启动的」。
-- **根因(读代码坐实)**:三处叠加成死路——①`.lnk` 没有专门通道,落进通用「二进制文件」卡片;②卡片按钮走 `open_with_default_app`,而 handoff.rs 的禁用名单(spec-012 M11/D4)含 `lnk`→报错「请右键用 Run」;③`menuKindOf` 把 `.lnk` 归 textLike,右键菜单**没有 Run**。对照:exe 的通道=`ExecutableInfoViewer` 信息卡 Run→`runWithTrust`(信任闸)→`run_project_executable`。
-- **现场**:该快捷方式→`C:\Users\wzzpk\.conda\envs\pywork\pythonw.exe -B -X utf8 scripts\review.py`,工作目录=项目根——**目标在项目目录之外**,所以不能「解析出目标再按 exe 启动」,只能把 .lnk 本身交给系统。VoicePrompt 在体验版 state.json 里 `trustedForExecution:true`(走信任闸不会弹框)。
-- **探针(静默:wscript //B 写标记文件;ctypes 同款 CoInitializeEx(MTA)+ShellExecuteW;临时目录已清)**:rc=42 成功,参数与工作目录都取自快捷方式(=资源管理器双击);3 轮耗时 1049/433/344 ms(首跑冷态 2689 ms),对照=直接 ShellExecute 同一 exe 27/25/90 ms——慢在 Windows 解析快捷方式,程序在调用返回时已起来。
-- **呈报的方案(等确认)**:`.lnk` 全程并入 exe 同款通道——左键=信息卡(类型「Windows Shortcut」)+**Run**+Show in File Explorer;Run 走同一个 `runWithTrust`→新 Rust 语义命令 `run_project_shortcut`(只认 .lnk、路径闸同 exe、带测试干跑闸)→ShellExecuteW 交给系统解析;右键菜单加 Run;已打开的旧页签(持久化成 binary)重启后自动转新卡;「默认应用打开」对 .lnk **继续禁**(2026-10-26「按钮是入口不是后门」)。排除:①从禁用名单删 lnk(绕过信任闸);②卡片显示快捷方式目标(要在 Rust 解析 .lnk 二进制,这次用不上)。
-- **下一步从哪接**:owner 回「开工」→立 spec-027(0.8.39)按上述方案施工;他改口→按他的改。
+- **报障与结论**:owner 截图(VoicePrompt 根目录 `口述评阅.lnk` 的二进制卡片,红框圈「Open with Default App」)「这种点 link 文件应该和点 exe 文件一样…点击这个按钮应该能够启动的」。不是按钮坏,是死路:三处叠加——`.lnk` 无专门通道落通用二进制卡片 / 卡上唯一按钮走的默认打开通道对它禁用(提示「右键用 Run」)/ 菜单分型归 textLike 而**右键没有 Run**(lessons L58)。
+- **交付了什么(方案呈报后 owner「开工」;提交 1fe397c 源码 / 5916c36 lessons)**:`.lnk` 并入 exe 同款通道——左键=信息卡(类型「Windows Shortcut」)+**Run**+Show in File Explorer;Run 与右键 Run 走同一个信任闸→新语义命令 `run_project_shortcut` 把 .lnk 本身交系统解析(目标/参数/起始位置=快捷方式所存,**目标可在项目外**:owner 这条指向 conda 的 pythonw.exe);会话恢复让按扩展名定的 stat 卡类型胜过旧判定(更新前记成 binary 的页签重启即升级);「默认应用打开」对 .lnk **继续禁**,禁用名单不动。排除:从禁用名单删 lnk(绕过信任闸)、卡片显示快捷方式目标(要解析 .lnk 二进制)。
+- **自测(最终构建)**:check 0/0+vitest 189+phase3 **209 PASS×2**+acceptance-r3 8/8+recent 21/21;真启动 `lnk-live-check.py` PASS(新手动工具:干跑闸关、无窗口,点 Run 后 1.2–2.8 秒目标执行);视觉终审 PASS。守卫首跑的三类问题与一次排队失误全在 testing.md 0.8.39 行(lessons L59)。
+- **下一步从哪接**:等 owner 验收——Update→自动重启→原先钉着的 `口述评阅.lnk` 页签变信息卡→点 **Run**→评阅程序窗口出现(首次约 1–3 秒,期间按钮显示 Running…);原话到了把 spec-027 改 Done。
+- **挂账(均既有、不属本 SPEC,等 owner 表态)**:①pywork 里 **reportlab 缺失**(2026-12-17 实测)→`make-fixtures.py` 导入即失败、PDF 夹具无法重建——装回(`pip install reportlab`,我可代装)还是另想办法;②**重启恢复的二进制/超大文件页签丢具体原因**:显示「Cannot display this file.」而非「Binary file — not shown as text.」/「File is larger than 20 MB…」(恢复时丢了运行期字段 `unsupportedReason`)——修=恢复时按页签类型补回该字段,约 2 行+1 守卫,点头即修;③顶栏「Up to date / Update」按钮贴着窗口右缘(右留白 0、左侧 12px;0.8.21 起如此,视觉终审顺带指出)——要不要留边距;④**请 owner 回一句**:2026-12-17 20:01 前后是否见过一个黑色控制台窗口(内容 "Hello from demo.exe")——phase3 首轮里一条守卫有竞态(lessons L59),按时间线没有误启动、标记文件也未出现,但 Windows 启动记录要管理员权限才读得到,无法用日志证明否定;见过=我的判断错,回报即改守卫。另:0.8.38(待办清单排版,spec-026)仍在等验收。
 
 ### 2026-12-09 · 桌面《开发临时产物清理方案》盘到本仓库:三个构建目录全是开发在用——全留,未删
 
