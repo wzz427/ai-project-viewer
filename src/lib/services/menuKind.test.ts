@@ -20,6 +20,14 @@ describe("menuKindOf (V1.5 §142 menu slice, spec-008)", () => {
     expect(menuKindOf("setup.msi", false)).toBe("msi");
   });
 
+  it("gives .lnk the exe menu shape (spec-027: Run on a shortcut)", () => {
+    expect(menuKindOf("launcher.lnk", false)).toBe("exe");
+    expect(menuKindOf("TOOL.LNK", false)).toBe("exe");
+    // neighbours keep their kinds — nothing else moved
+    expect(menuKindOf("link.url", false)).toBe("browserText");
+    expect(menuKindOf("blob.dat", false)).toBe("textLike");
+  });
+
   it("extension match is case-insensitive", () => {
     expect(menuKindOf("TOOL.EXE", false)).toBe("exe");
     expect(menuKindOf("Start.PS1", false)).toBe("script");

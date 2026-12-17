@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 
 import aivlaunch
 import spec025_tabs
+import spec027_lnk
 
 EXE = os.path.join(os.path.dirname(__file__), "..", "..",
                    "src-tauri", "target", "release", "ai-project-viewer.exe")
@@ -2636,6 +2637,170 @@ with sync_playwright() as p:
     page.locator(".menu [data-menu-id='untrust-project']").dispatch_event("click")
     time.sleep(0.6)
 
+    # --- spec-027 (owner 2026-12-17 「这种点 link 文件应该和点 exe 文件一样,
+    # 都是应该我可以在点击这个按钮应该能够启动的」): a .lnk rides the exe
+    # channel end to end. Before 0.8.39 it fell to the binary card — whose
+    # only launch button is refused for executables — and its menu had no
+    # Run: a dead end. Fixture demo.lnk launches a WINDOWLESS wscript that
+    # only drops demo-lnk-launched.marker, so a broken launch gate would be
+    # detectable without ever showing anything on the owner's desktop.
+    # State on entry: project untrusted, as the p8 block left it.
+    marker = os.path.join(PROJECT, "demo-lnk-launched.marker")
+    if os.path.exists(marker):
+        os.remove(marker)
+    # "no toast" is claimed further down: let the p8 block's untrust toast
+    # (4 s lifetime) clear first.
+    t_toast = time.time()
+    while time.time() - t_toast < 5 and page.locator(".toast").count():
+        time.sleep(0.3)
+
+    def stat_card_is_styled():
+        """Same probes as p8_exe_info_viewer: it must be the REAL styled
+        card (0.8.15 shipped bare-text buttons behind a count==2)."""
+        chrome = page.evaluate("""() => {
+          const b = document.querySelector('.stat-card .card-actions button');
+          if (!b) return null;
+          const s = getComputedStyle(b);
+          return { bw: parseFloat(s.borderWidth), bg: s.backgroundColor,
+                   pad: parseFloat(s.paddingTop) };
+        }""")
+        estat = page.evaluate("""() => {
+          const card = document.querySelector('.stat-host .stat-card');
+          if (!card) return null;
+          const title = card.querySelector('.card-title');
+          const btns = [...card.querySelectorAll('.card-actions button')]
+              .map(b => Math.round(b.getBoundingClientRect().width * 10) / 10);
+          return { w: Math.round(card.getBoundingClientRect().width),
+                   titlePx: parseFloat(getComputedStyle(title).fontSize),
+                   btns };
+        }""")
+        return bool(chrome and estat
+                    and chrome["bw"] >= 0.5
+                    and chrome["bg"] not in ("rgba(0, 0, 0, 0)", "transparent")
+                    and chrome["pad"] >= 6
+                    and estat["w"] >= 400 and estat["titlePx"] >= 15
+                    and len(estat["btns"]) == 2
+                    and abs(estat["btns"][0] - estat["btns"][1]) < 1)
+
+    m_lnk = menu_ids_of(tree_menu("demo.lnk"))
+    check("spec027_lnk_menu_matches_exe",
+          m_lnk == m_exe == {"open", "run", "reveal", "copy-abs",
+                             "copy-rel", "properties"},
+          f"lnk={sorted(m_lnk)} exe={sorted(m_exe)}")
+
+    # Open the shortcut and WAIT FOR ITS OWN CARD. The exe card from
+    # p8_exe_info_viewer is still on screen here, so a bare
+    # wait_for_selector(".stat-card …") returns at once on the OLD card —
+    # the first run of this guard read demo.exe's card (a race in the guard,
+    # not a product fault). lnk_card_on_screen() doubles as the interlock
+    # for every Run click below: the exe card's Run has NO Rust dry-run gate
+    # (run-live-check.py needs real exe launches under AIV_TEST_PROJECT), so
+    # Run is never clicked unless the card is proven to be the shortcut's.
+    def lnk_card_on_screen():
+        return page.evaluate("""() => {
+          const tab = document.querySelector('.file-tab.active .name');
+          const card = document.querySelector('.stat-host .stat-card');
+          return !!tab && !!card
+              && tab.innerText.trim().toLowerCase() === 'demo.lnk'
+              && card.innerText.toLowerCase().includes('windows shortcut');
+        }""")
+
+    def click_lnk_run():
+        """Run on the card — only when it is the shortcut's card."""
+        if not lnk_card_on_screen():
+            return False
+        page.locator(".stat-card .card-actions button").first.dispatch_event("click")
+        return True
+
+    open_file("demo.lnk")  # waits for the active FILE TAB to be demo.lnk
+    page.wait_for_function(
+        "() => { const c = document.querySelector('.stat-host .stat-card');"
+        " return !!c && c.innerText.toLowerCase().includes('windows shortcut'); }",
+        timeout=4000)
+    time.sleep(0.3)
+    lnk_txt = page.locator(".stat-host .stat-card").inner_text()
+    lnk_low = lnk_txt.lower()
+    lnk_labels = page.eval_on_selector_all(
+        ".stat-card .card-actions button",
+        "els => els.map(e => e.innerText.trim())")
+    check("spec027_lnk_info_card",
+          lnk_txt.lower().startswith("demo.lnk")
+          and "windows shortcut" in lnk_low
+          and "this file cannot be previewed." in lnk_low
+          and "size:" in lnk_low and "modified:" in lnk_low
+          and "path:" in lnk_low
+          and lnk_labels == ["Run", "Show in File Explorer"]
+          and "open with default app" not in lnk_low
+          and "binary file" not in lnk_low
+          and stat_card_is_styled(),
+          repr(lnk_txt[:200]) + f" buttons={lnk_labels}")
+
+    # §128 untrusted + test mode: the card's Run auto-cancels — nothing launches
+    clicked = click_lnk_run()
+    time.sleep(1.0)
+    check("spec027_lnk_untrusted_run_auto_cancel",
+          clicked
+          and page.locator(".dialog").count() == 0
+          and page.locator(".toast").count() == 0
+          and not os.path.exists(marker),
+          f"clicked={clicked} marker={os.path.exists(marker)}")
+
+    # trusted + test dry-run: the frontend gate lets the click THROUGH and the
+    # Rust verb returns Ok without launching (spec-027 D6) — no dialog, no
+    # toast, no marker. (The frontend auto-cancel above only covers the
+    # untrusted state, so this is the arm that pins the Rust gate.)
+    page.locator(".project-tabs .tab").first.click(button="right")
+    page.wait_for_selector(".menu [data-menu-id='trust-project']", timeout=4000)
+    page.locator(".menu [data-menu-id='trust-project']").dispatch_event("click")
+    t_toast = time.time()
+    while time.time() - t_toast < 5 and page.locator(".toast").count():
+        time.sleep(0.3)
+    clicked = click_lnk_run()
+    time.sleep(1.5)
+    launched = os.path.exists(marker)
+    if launched:
+        os.remove(marker)
+    check("spec027_lnk_trusted_run_dry_run",
+          clicked
+          and page.locator(".dialog").count() == 0
+          and page.locator(".toast").count() == 0 and not launched,
+          f"clicked={clicked} marker={launched}")
+
+    # §119 failure path of the shortcut verb: trusted + the .lnk itself
+    # vanished before the click -> centered dialog naming the reason.
+    fail_lnk = os.path.join(PROJECT, "data", "tmp-lnk-fail.lnk")
+    shutil.copyfile(os.path.join(PROJECT, "demo.lnk"), fail_lnk)
+    tree_row("data").click()          # collapse ...
+    time.sleep(0.3)
+    tree_row("data").click()          # ... re-expand re-lists (0.6.4 behavior)
+    time.sleep(0.8)
+    row_by_title("data/tmp-lnk-fail.lnk").first.click(button="right")
+    page.wait_for_selector(".menu [data-menu-id='run']", timeout=4000)
+    os.remove(fail_lnk)               # target vanishes before launch
+    page.locator(".menu [data-menu-id='run']").dispatch_event("click")
+    dlg = page.wait_for_selector(".dialog", timeout=5000)
+    dlg_txt = dlg.inner_text()
+    ok_geom = page.evaluate("""() => {
+      const d = document.querySelector('.dialog').getBoundingClientRect();
+      return Math.abs((d.left + d.right) / 2 - innerWidth / 2) < 4
+          && Math.abs((d.top + d.bottom) / 2 - innerHeight / 2) < 4;
+    }""")
+    page.keyboard.press("Escape")
+    time.sleep(0.3)
+    check("spec027_lnk_launch_failure_dialog",
+          "Failed to launch" in dlg_txt and "Not found" in dlg_txt
+          and ok_geom and page.locator(".dialog").count() == 0,
+          f"txt={dlg_txt!r} centered={ok_geom}")
+
+    # restore: untrust, and let the trust toast clear before spec-009's
+    # own toast assertions.
+    page.locator(".project-tabs .tab").first.click(button="right")
+    page.wait_for_selector(".menu [data-menu-id='untrust-project']", timeout=4000)
+    page.locator(".menu [data-menu-id='untrust-project']").dispatch_event("click")
+    t_toast = time.time()
+    while time.time() - t_toast < 5 and page.locator(".toast").count():
+        time.sleep(0.3)
+
     # --- spec-009 (Phase 9 Watcher): external disk changes refresh the app
     # with NO manual gesture — tree rows appear/vanish (V1), the open viewer
     # swaps content + §82 toast coalescing a burst (V2/V9), a deleted file
@@ -3096,6 +3261,11 @@ with sync_playwright() as p:
 # the counts merge into one verdict.
 aivlaunch.kill_tree(proc)  # main instance done; its atexit _cleanup is a no-op now
 spec025_tabs.run(check)
+
+# --- spec-027 (owner 2026-12-17): a .lnk tab persisted as "binary" by an
+# older build must restore as the info card (D4). Own instance — it needs
+# tabs already persisted at boot; `check` is shared, counts merge.
+spec027_lnk.run(check)
 
 print(json.dumps(results, indent=1, ensure_ascii=False))
 print("VERDICT:", "PASS" if not FAIL else f"FAIL ({len(FAIL)}): {FAIL}")

@@ -52,12 +52,42 @@ export function viewerTypeFor(name: string): ViewerType {
   // never launches (owner 2026-10-24: 单击含义必须唯一).
   if (MEDIA.has(ext)) return "media";
   // §122: .exe left-click opens the Executable Info card (stat only).
-  if (ext === "exe") return "executable";
+  // 0.8.39 (spec-027 D1, owner 2026-12-17 「点 link 文件应该和点 exe 文件
+  // 一样」): .lnk joins the SAME type — a shortcut is something you launch,
+  // not something you preview. Routing it here (ahead of the binary
+  // verdict) is what gives it the card's Run button; one type means every
+  // stat-card branch (no content read, no reload) applies with no extra
+  // condition. A tree click still never launches.
+  if (ext === "exe" || isShortcutName(name)) return "executable";
   if (CODE.has(ext)) return "code";
   if (TEXT.has(ext)) return "text";
   // Unknown extension: open as plain text when the pipeline says it is text
   // (decided at open time) — reading is this app's main verb.
   return "text";
+}
+
+/** Windows shell shortcut (.lnk): launch-only, never read as text. The
+ *  one spelling of the extension — routing, menus and the card all ask here. */
+export function isShortcutName(name: string): boolean {
+  return extOf(name) === "lnk";
+}
+
+/**
+ * Session-restore rule (spec-027 D4, 0.8.39). Stat cards are decided by
+ * EXTENSION alone, ahead of every content verdict, so for those files the
+ * routing table's answer is final and anything else a state file carries is
+ * stale by definition — a tab persisted as "binary" before .lnk got its
+ * card would otherwise restore as the old dead-end binary card forever
+ * (the owner's pinned shortcut tab). All other types keep their persisted
+ * verdict: re-running the binary sniff would need the file's bytes, which a
+ * restore does not read.
+ */
+export function rederivePersistedViewerType(
+  name: string,
+  persisted: ViewerType,
+): ViewerType {
+  const now = viewerTypeFor(name);
+  return now === "executable" || now === "media" ? now : persisted;
 }
 
 export function isPdfName(name: string): boolean {

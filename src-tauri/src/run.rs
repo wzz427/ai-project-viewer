@@ -1,6 +1,7 @@
-//! Script / EXE launching (V1.5 §116–§127, spec-008).
+//! Script / EXE / shortcut launching (V1.5 §116–§127, spec-008; shortcut
+//! = spec-027).
 //!
-//! Two SEMANTIC commands only (§133) — the frontend never receives a
+//! Three SEMANTIC commands only (§133) — the frontend never receives a
 //! generic "run anything" verb. Every target is resolved inside the
 //! project root via canonicalize (§143/§144, same fence as handoff.rs),
 //! and the runnable-extension whitelist lives HERE, not in the frontend.
@@ -15,11 +16,16 @@
 //! .exe launches directly (§123: absolute path, no cmd /c composition)
 //! with cwd = its own directory (§124); console exes get CREATE_NEW_CONSOLE,
 //! GUI exes just open their window.
+//! .lnk is handed to the SHELL as-is (§122/§139 extension, spec-027): the
+//! OS resolves target, arguments and working directory from the link.
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 
-use crate::handoff::resolve_target;
+use crate::handoff::{e2e_dry_run_is_active, resolve_target};
+
+#[cfg(not(target_os = "windows"))]
+use tauri_plugin_opener::open_path;
 
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 /// Test-only stand-in (windowless host semantics): lives under cfg(test)
@@ -154,6 +160,63 @@ fn run_executable_inner(root_path: &str, rel: &str) -> Result<(), String> {
         .map(Path::to_path_buf)
         .unwrap_or_else(|| Path::new(root_path).to_path_buf());
     spawn_visible(&exe, &[], &cwd)
+}
+
+/// §122/§139 extension (owner 2026-12-17 「这种点 link 文件应该和点 exe
+/// 文件一样…点击这个按钮应该能够启动」, spec-027 D2/D5): Run on a Windows
+/// shortcut. The SHORTCUT FILE itself goes to the shell — the OS resolves
+/// target, arguments and working directory from the link, exactly
+/// Explorer's double-click. The target routinely lives OUTSIDE the project
+/// root (the owner's first case: a conda env's pythonw.exe running a
+/// project script), which is why "resolve the target, then spawn it like
+/// an exe" was rejected (D2). The path fence covers the .lnk itself; the
+/// trust gate is the frontend's runWithTrust, the same one exe Run uses
+/// (D3). ASYNC: ShellExecuteW blocks 0.3–1 s (cold ~2.7 s) resolving the
+/// link (measured 2026-12-17) — never on the native main thread.
+#[tauri::command]
+pub async fn run_project_shortcut(root_path: String, rel: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || run_shortcut_inner(&root_path, &rel))
+        .await
+        .map_err(|e| format!("run task failed: {e}"))?
+}
+
+fn run_shortcut_inner(root_path: &str, rel: &str) -> Result<(), String> {
+    let lnk = resolve_shortcut(Path::new(root_path), &rel)?;
+    launch_shortcut(lnk, e2e_dry_run_is_active())
+}
+
+/// Validation half of shortcut Run — pure of any launch (unit-tested): the
+/// target must be an existing FILE named *.lnk, inside the project root
+/// (same canonicalize fence as every other verb, §143/§144).
+fn resolve_shortcut(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let lnk = resolve_target(root, rel)?;
+    if lnk.is_dir() {
+        return Err(format!("Not a file: {rel}"));
+    }
+    if ext_of(&lnk) != "lnk" {
+        return Err(format!(
+            "Not a shortcut: {rel} (Run on a shortcut covers .lnk only)"
+        ));
+    }
+    Ok(lnk)
+}
+
+/// Launch half. `dry_run` (spec-027 D6) skips the shell call but nothing
+/// else: validation has already run in the caller, so a TRUSTED test
+/// project cannot pop a window either — the frontend's test-mode
+/// auto-cancel only covers the untrusted state.
+fn launch_shortcut(lnk: PathBuf, dry_run: bool) -> Result<(), String> {
+    if dry_run {
+        return Ok(());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        crate::handoff::open_associated(&lnk)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        open_path(&lnk, None::<&str>).map_err(|e| e.to_string())
+    }
 }
 
 fn spawn_visible(program: &Path, args: &[SpawnArg], cwd: &Path) -> Result<(), String> {
@@ -316,7 +379,69 @@ mod tests {
         assert!(err.contains("escapes"), "{err}");
     }
 
-    /// §117/§118 quick-end readability: the HOST outlives the script body.
+    // --- spec-027 shortcut Run: the validation half and the dry-run gate,
+    // never a real launch (a real one would need a shell window). ---
+
+    /// The bytes of a .lnk are opaque to us (the shell parses them), so a
+    /// dummy file stands in for every validation case.
+    fn write_dummy(dir: &Path, name: &str) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, b"not a real link").unwrap();
+        p
+    }
+
+    /// D5: the two launch verbs keep separate fences — .lnk is not an exe
+    /// for the exe verb, and nothing but .lnk is a shortcut for the new one.
+    #[test]
+    fn shortcut_verb_accepts_only_lnk_and_exe_verb_stays_exe_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        for name in ["x.exe", "x.bat", "x.url", "x.txt", "no_extension"] {
+            write_dummy(dir.path(), name);
+            let err = resolve_shortcut(dir.path(), name).unwrap_err();
+            assert!(err.starts_with("Not a shortcut:"), "{name}: {err}");
+        }
+        write_dummy(dir.path(), "s.lnk");
+        assert!(resolve_shortcut(dir.path(), "s.lnk").is_ok());
+        // extension match is case-insensitive, like the script/exe fences
+        write_dummy(dir.path(), "UPPER.LNK");
+        assert!(resolve_shortcut(dir.path(), "UPPER.LNK").is_ok());
+        let err = run_executable_inner(&root, "s.lnk").unwrap_err();
+        assert!(err.contains("Not an executable"), "{err}");
+    }
+
+    #[test]
+    fn shortcut_rejects_missing_file_and_folder_named_lnk() {
+        let dir = tempfile::tempdir().unwrap();
+        let err = resolve_shortcut(dir.path(), "gone.lnk").unwrap_err();
+        assert!(err.contains("Not found"), "{err}");
+        std::fs::create_dir(dir.path().join("d.lnk")).unwrap();
+        let err = resolve_shortcut(dir.path(), "d.lnk").unwrap_err();
+        assert!(err.contains("Not a file"), "{err}");
+    }
+
+    #[test]
+    fn shortcut_rejects_dotdot_escape() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        write_dummy(b.path(), "tool.lnk");
+        let bname = b.path().file_name().unwrap().to_str().unwrap();
+        let err = resolve_shortcut(a.path(), &format!("../{bname}/tool.lnk")).unwrap_err();
+        assert!(err.contains("escapes"), "{err}");
+    }
+
+    /// D6 dry-run: the gate returns Ok WITHOUT reaching the shell. The
+    /// path deliberately does not exist — a broken gate would reach
+    /// ShellExecuteW and come back SE_ERR_FILE_NOT_FOUND as a clean Err
+    /// (no dialog for a missing file), so the test fails instead of hanging.
+    #[test]
+    fn shortcut_dry_run_never_reaches_the_shell() {
+        let ghost = PathBuf::from(r"C:\aiv-spec027-does-not-exist\x.lnk");
+        assert!(launch_shortcut(ghost, true).is_ok());
+        // and validation runs BEFORE the gate: a missing shortcut still errs
+        let dir = tempfile::tempdir().unwrap();
+        assert!(resolve_shortcut(dir.path(), "gone.lnk").is_err());
+    }
     /// A truly windowless spawn has NO console, so the host's interactive
     /// stdin hits EOF instantly and /K exits on its own — exactly the §118
     /// failure mode. To test the MECHANISM windowless we give the host a

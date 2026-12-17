@@ -4,7 +4,7 @@
  * handoffMenu.ts consumes it and owns the actions.
  */
 
-import { extOf, isMediaName } from "$lib/services/viewerType";
+import { extOf, isMediaName, isShortcutName } from "$lib/services/viewerType";
 
 export type MenuKind =
   | "folder"
@@ -27,7 +27,9 @@ export function menuKindOf(name: string, isDir: boolean): MenuKind {
   if (["png", "jpg", "jpeg", "webp", "gif", "svg"].includes(ext)) return "systemApp";
   if (isMediaName(name)) return "media";
   if (SCRIPT_RUNNABLE.has(ext)) return "script";
-  if (ext === "exe") return "exe";
+  // §139 exe: Open (info card) / Run / path verbs. 0.8.39 (spec-027 D1/D3):
+  // a .lnk gets the same menu shape — same card, same trust-gated Run.
+  if (ext === "exe" || isShortcutName(name)) return "exe";
   if (ext === "msi") return "msi";
   if (ext === "html" || ext === "htm" || ext === "url") return "browserText";
   return "textLike";

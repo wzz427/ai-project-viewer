@@ -232,6 +232,9 @@ pub async fn reveal_in_explorer(root_path: String, rel: Option<String>) -> Resul
 /// 0.7.6 audit removed open-path from the opener PLUGIN, but this custom
 /// command handed the same power back to any in-page JS. `.msi` is
 /// deliberately NOT in the list: §126 routes it through System Default.
+/// `.lnk` STAYS here (spec-027 D3, owner 2026-12-17): a shortcut now
+/// launches through the trust-gated `run_project_shortcut` (run.rs) —
+/// this ungated verb must not become the back door around it.
 const DENY_EXECUTABLE_EXTS: &[&str] = &[
     "exe", "bat", "cmd", "lnk", "scr", "hta", "jse", "vbe", "js", "jar", "com", "pif",
 ];
@@ -256,8 +259,9 @@ pub async fn open_with_default_app(root_path: String, rel: String) -> Result<(),
 /// set; actually handing a file to the OS there would pop a desktop
 /// window mid-test (his 2026-10-24 report: an installer dialog for the
 /// msi fixture) — the zero-disturbance red line. Validation always runs;
-/// only the launch is skipped.
-fn e2e_dry_run_is_active() -> bool {
+/// only the launch is skipped. pub(crate): run.rs's shortcut verb shares
+/// the same gate (spec-027 D6).
+pub(crate) fn e2e_dry_run_is_active() -> bool {
     std::env::var("AIV_TEST_PROJECT")
         .map(|v| !v.is_empty())
         .unwrap_or(false)
@@ -354,7 +358,7 @@ mod shell_launch {
 }
 
 #[cfg(target_os = "windows")]
-use shell_launch::open_associated;
+pub(crate) use shell_launch::open_associated;
 
 // Same-file launch debounce (owner 2026-10-24: multi-second player cold
 // starts invited re-clicks, and every re-click spawned ANOTHER player).

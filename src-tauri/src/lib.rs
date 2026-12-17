@@ -319,6 +319,7 @@ pub fn run() {
             handoff::open_in_browser,
             run::run_project_script,
             run::run_project_executable,
+            run::run_project_shortcut,
             state::app_version,
             state::write_diagnostics,
             state::load_state,

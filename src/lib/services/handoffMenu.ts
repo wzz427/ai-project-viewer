@@ -15,7 +15,12 @@ import { isProjectTrusted, setProjectTrusted } from "$lib/stores/projectStore.sv
 import { showErrorDialog } from "$lib/stores/errorDialogStore.svelte";
 import { openProperties } from "$lib/stores/propertiesStore.svelte";
 import { t, tf, rt, type I18nKey } from "$lib/i18n/t.svelte";
-import { extOf, fileNameOf, isMediaName } from "$lib/services/viewerType";
+import {
+  extOf,
+  fileNameOf,
+  isMediaName,
+  isShortcutName,
+} from "$lib/services/viewerType";
 import { menuKindOf } from "$lib/services/menuKind";
 import {
   editInQuickEditor,
@@ -25,6 +30,7 @@ import {
   revealInExplorer,
   runProjectExecutable,
   runProjectScript,
+  runProjectShortcut,
   testModeActive,
 } from "$lib/services/tauri";
 
@@ -200,10 +206,17 @@ export function fileHandoffGroups(
     label: t("menu.runScript"),
     run: () => runWithTrust(rootPath, rel, () => runProjectScript(rootPath, rel)),
   };
+  // spec-027 D3/D5: a .lnk shares this entry and the SAME trust gate, but a
+  // different Rust verb — the shell resolves the shortcut (its target may
+  // live outside the project root), where the exe verb spawns the file.
+  const launchRun = () =>
+    isShortcutName(rel)
+      ? runProjectShortcut(rootPath, rel)
+      : runProjectExecutable(rootPath, rel);
   const runExe: HandoffEntry = {
     id: "run",
     label: t("menu.run"),
-    run: () => runWithTrust(rootPath, rel, () => runProjectExecutable(rootPath, rel)),
+    run: () => runWithTrust(rootPath, rel, launchRun),
   };
   const reveal: HandoffEntry = {
     id: "reveal",
@@ -282,7 +295,7 @@ export function fileHandoffGroups(
         [reveal, copyAbs, copyRel],
         [properties],
       ];
-    case "exe": // §139: Open (info card) / Run / path verbs
+    case "exe": // §139: Open (info card) / Run / path verbs (.exe and, since 0.8.39, .lnk)
       return [
         ...(opts.includeOpen ? [[open]] : []),
         [runExe],

@@ -54,6 +54,10 @@ describe("rust error map drift guard (spec-016)", () => {
     expect(translateRustError("Not found: docs/readme.md", "zh")).toBe(
       "未找到: docs/readme.md",
     );
+    // spec-027: the shortcut verb's own refusal (the dynamic tail stays as-is)
+    expect(translateRustError("Not a shortcut: run.exe (Run on a shortcut covers .lnk only)", "zh")).toBe(
+      "不是快捷方式: run.exe (Run on a shortcut covers .lnk only)",
+    );
     expect(translateRustError("Some brand new error", "zh")).toBe(
       "Some brand new error",
     );

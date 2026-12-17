@@ -54,6 +54,7 @@ const ENTRIES: RustErrorEntry[] = [
   { prefix: "The operating system refused to open it", zh: "操作系统拒绝打开它", src: "The operating system refused to open it (code {rc})" },
   // run.rs
   { prefix: "Not a runnable script", zh: "不是可运行的脚本", src: "Not a runnable script" },
+  { prefix: "Not a shortcut:", zh: "不是快捷方式:", src: "Not a shortcut: {rel}" },
   // file_inspect.rs
   { prefix: "No file specified.", zh: "未指定文件。", src: "No file specified." },
   { prefix: "Path escapes the project root.", zh: "路径超出项目根目录。", src: "Path escapes the project root." },

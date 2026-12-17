@@ -220,6 +220,17 @@ export function runProjectExecutable(
   return invoke("run_project_executable", { rootPath, rel });
 }
 
+/** §122/§139 Run on a Windows shortcut (spec-027): the .lnk itself goes to
+ *  the shell, which resolves target, arguments and working directory —
+ *  Explorer's double-click. Trust gate lives in the frontend flow like the
+ *  exe verb; Rust fences path + extension on its own. */
+export function runProjectShortcut(
+  rootPath: string,
+  rel: string,
+): Promise<void> {
+  return invoke("run_project_shortcut", { rootPath, rel });
+}
+
 /** True under a scripted GUI test — modal confirms auto-cancel (spec-008 D3). */
 export function testModeActive(): Promise<boolean> {
   return invoke<boolean>("test_mode_active");

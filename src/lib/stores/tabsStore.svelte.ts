@@ -20,6 +20,7 @@ import {
   fileNameOf,
   isImageName,
   isPdfName,
+  rederivePersistedViewerType,
   viewerTypeFor,
   type ViewerType,
 } from "$lib/services/viewerType";
@@ -705,7 +706,14 @@ export function restoreTabs(
   activeRel: string | null,
 ) {
   tabsState.byRoot[rootPath] = {
-    openFiles: files.map((f) => ({ ...f })),
+    // 0.8.39 (spec-027 D4): one exception to "verdicts stand as-is" — a
+    // tab persisted as binary/unsupported whose extension is STAT-CARD
+    // decided (a .lnk since 0.8.39) adopts the card instead of restoring as
+    // the old dead-end binary card. Rule + rationale live with the routing table.
+    openFiles: files.map((f) => ({
+      ...f,
+      viewerType: rederivePersistedViewerType(f.relativePath, f.viewerType),
+    })),
     activeFileRelativePath: activeRel,
   };
 }

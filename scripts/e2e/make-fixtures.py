@@ -81,10 +81,39 @@ fn main() {
 """
 
 
+LNK_TARGET_VBS = """' demo-lnk-target.vbs -- what demo.lnk launches (spec-027).
+' Writes ONE marker file and exits, in wscript //B batch mode: windowless,
+' so a guard that launches it BY MISTAKE stays invisible on the owner's
+' desktop (zero-disturbance red line) yet is detectable (the marker).
+Set fso = CreateObject("Scripting.FileSystemObject")
+here = fso.GetParentFolderName(WScript.ScriptFullName)
+fso.CreateTextFile(here & "\\demo-lnk-launched.marker", True).Write "launched"
+"""
+
+
+def make_shortcut(lnk_path, target, args="", workdir=None):
+    """Create a Windows .lnk through the shell's own COM shortcut API
+    (WScript.Shell) — the object Explorer's "New Shortcut" writes. ASCII-only
+    command text; a non-ASCII PATH rides CreateProcessW as UTF-16, which is
+    fine (the GBK pitfall in architecture.md §0 is about BOM-less .ps1 FILES)."""
+    import subprocess
+    q = lambda s: str(s).replace("'", "''")
+    ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut('%s');"
+          "$s.TargetPath = '%s'; $s.Arguments = '%s'; $s.WorkingDirectory = '%s';"
+          "$s.Save()" % (q(lnk_path), q(target), q(args),
+                         q(workdir or os.path.dirname(target))))
+    subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                   check=True, capture_output=True)
+
+
 def handoff_fixtures(project_root):
     """spec-006 menu fixtures — created only when absent (static, tiny):
     example.url (http(s) InternetShortcut) and demo.exe (a real, tiny
-    rustc-compiled console app: prints two lines, waits for Enter)."""
+    rustc-compiled console app: prints two lines, waits for Enter).
+    spec-027 (0.8.39) adds demo.lnk -> wscript //B demo-lnk-target.vbs: a
+    REAL shortcut for the tree-click / Run guards. Its target is windowless
+    and only drops a marker file, so the suites never show anything even if
+    a guard's launch gate were broken (they dry-run: AIV_TEST_PROJECT)."""
     url = os.path.join(project_root, "example.url")
     if not os.path.exists(url):
         with open(url, "w", encoding="ascii", newline="\r\n") as f:
@@ -103,6 +132,15 @@ def handoff_fixtures(project_root):
             with open(src, "w", encoding="utf-8") as f:
                 f.write(DEMO_EXE_SRC)
             subprocess.run([rustc, "-O", "-o", exe, src], check=True)
+    vbs = os.path.join(project_root, "demo-lnk-target.vbs")
+    if not os.path.exists(vbs):
+        with open(vbs, "w", encoding="ascii", newline="\r\n") as f:
+            f.write(LNK_TARGET_VBS)
+    lnk = os.path.join(project_root, "demo.lnk")
+    if not os.path.exists(lnk):
+        wscript = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"),
+                               "System32", "wscript.exe")
+        make_shortcut(lnk, wscript, '//B "%s"' % vbs, project_root)
 
 
 def spine_pdf(path):
