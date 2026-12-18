@@ -134,7 +134,26 @@ fn run_script_inner(root_path: &str, rel: &str) -> Result<(), String> {
         ));
     }
     let (program, args) = script_argv(&script)?;
-    spawn_visible(&program, &args, Path::new(root_path))
+    launch_script(&program, &args, Path::new(root_path), e2e_dry_run_is_active())
+}
+
+/// Launch half of script Run. `dry_run` skips the spawn and nothing else —
+/// the e2e dry-run gate (handoff.rs), on this verb since spec-028 C1
+/// (0.8.43): the last of the three launch verbs without it. Under the
+/// test launcher NO Run can pop a window on the owner's desktop any more,
+/// whatever a guard clicks. Validation runs before the gate, so a missing
+/// or non-runnable file still fails loudly. The visible console itself is
+/// proven by run-live-check.py, which launches without AIV_TEST_PROJECT.
+fn launch_script(
+    program: &Path,
+    args: &[SpawnArg],
+    cwd: &Path,
+    dry_run: bool,
+) -> Result<(), String> {
+    if dry_run {
+        return Ok(());
+    }
+    spawn_visible(program, args, cwd)
 }
 
 /// §122/§123/§139 Run: direct launch of the absolute exe path, never via
@@ -165,9 +184,10 @@ fn run_executable_inner(root_path: &str, rel: &str) -> Result<(), String> {
 /// card, and a guard that clicked its Run by mistake used to start the
 /// REAL fixture — a console window on the owner's desktop that waits for
 /// Enter forever (the race lessons L59 was written for). Under the test
-/// launcher nothing can launch now, whatever a guard clicks. Script Run
-/// deliberately stays real under the launcher: run-live-check.py (spec-008
-/// D9, manual-only) proves the visible console through it.
+/// launcher nothing can launch now, whatever a guard clicks. The script
+/// verb got the same gate in spec-028 C1 (0.8.43); run-live-check.py
+/// (spec-008 D9, manual-only) launches with the gate off and proves the
+/// visible console through it.
 fn launch_executable(exe: PathBuf, root: &Path, dry_run: bool) -> Result<(), String> {
     if dry_run {
         return Ok(());
@@ -471,6 +491,24 @@ mod tests {
         let root = Path::new(r"C:\aiv-does-not-exist");
         assert!(launch_executable(ghost.clone(), root, true).is_ok());
         let err = launch_executable(ghost, root, false).unwrap_err();
+        assert!(err.contains("Cannot start"), "{err}");
+    }
+
+    /// spec-028 C1 (0.8.43): the script verb's dry-run gate — same contract
+    /// as the other two, and the last launch verb to get it. The PROGRAM
+    /// does not exist, so a broken gate falls through to the spawn and
+    /// comes back Err ("Cannot start …") instead of opening anything; the
+    /// second assertion is the control that the same call DOES reach the
+    /// spawn once the gate is off. (No test drives `run_script_inner` with
+    /// the env var set on purpose: its program is cmd.exe, which exists —
+    /// a broken gate there would open a real console during `cargo test`.)
+    #[test]
+    fn script_dry_run_never_spawns() {
+        let ghost = PathBuf::from(r"C:\aiv-does-not-exist\ghost.exe");
+        let root = Path::new(r"C:\aiv-does-not-exist");
+        let args = [SpawnArg::Std("/K".into())];
+        assert!(launch_script(&ghost, &args, root, true).is_ok());
+        let err = launch_script(&ghost, &args, root, false).unwrap_err();
         assert!(err.contains("Cannot start"), "{err}");
     }
     /// A truly windowless spawn has NO console, so the host's interactive

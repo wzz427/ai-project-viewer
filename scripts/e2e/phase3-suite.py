@@ -2651,6 +2651,30 @@ with sync_playwright() as p:
     trust_toast = page.locator(".toast").inner_text()
     check("p8_trust_toggle",
           "is now trusted for execution." in trust_toast, trust_toast)
+
+    # spec-028 C1 (R9): trusted project + Run Script under the test launcher.
+    # The Rust script verb sits behind the dry-run gate like the exe and
+    # shortcut verbs, so this click must NOT start a host: no cmd.exe /
+    # powershell.exe under OUR instance, no failure dialog. Deliberately no
+    # red control on a gate-less build: there this very click opens a REAL
+    # console on the owner's desktop — the control arm is the cargo test
+    # script_dry_run_never_spawns.
+    import psutil
+
+    def host_children():
+        try:
+            return [k.name().lower() for k in
+                    psutil.Process(proc.pid).children(recursive=True)
+                    if k.name().lower() in ("cmd.exe", "powershell.exe")]
+        except psutil.Error:
+            return []
+    tree_row("hello.bat").click(button="right")
+    page.wait_for_selector(".menu [data-menu-id='run-script']", timeout=4000)
+    page.locator(".menu [data-menu-id='run-script']").dispatch_event("click")
+    time.sleep(2.0)
+    hosts = host_children()
+    check("p8_trusted_run_script_is_dry_run",
+          not hosts and page.locator(".dialog").count() == 0, f"hosts={hosts}")
     page.locator(".project-tabs .tab").first.click(button="right")
     page.wait_for_selector(".menu [data-menu-id='untrust-project']", timeout=4000)
     untrust_ids = page.eval_on_selector_all(

@@ -15,10 +15,11 @@ dry-run gate is off.
 Zero disturbance all the same: the shortcut's target is a windowless wscript
 and the exe is a tiny GUI-subsystem program — no console either way — and
 both only drop a marker file; the app instance is hidden + parked
-off-screen. So unlike run-live-check.py (real console windows, owner-aware
-runs only; it covers the SCRIPT verb, which has no gate and was not
-touched) this one is safe to run any time the launch path in run.rs /
+off-screen. So unlike run-live-check.py (a real console window, owner-aware
+runs only) this one is safe to run any time the launch path in run.rs /
 handoff.rs changes. Never called by phase3-suite — it launches for real.
+(0.8.43: the script verb got the same dry-run gate, spec-028 C1, and
+run-live-check.py now launches the same way this file does.)
 
   pywork python scripts/e2e/lnk-live-check.py
 """
