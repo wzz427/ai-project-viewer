@@ -10,8 +10,10 @@
   import { t } from "$lib/i18n/t.svelte";
   import {
     diffPathOf,
+    intraLineSpans,
     parseUnifiedDiff,
     type DiffRow,
+    type Span,
   } from "$lib/services/diffSideBySide";
 
   const view = $derived(
@@ -41,6 +43,40 @@
   });
 
   const segments = $derived(result ? parseUnifiedDiff(result.text) : []);
+
+  // Intra-line marks (spec-028 D1, V1.5 §207): for a modified row, the part
+  // of each line that differs gets its own tint. Computed ONCE per diff and
+  // only for rows that are rendered — the truncated branch (§72) never
+  // reaches this template. A side whose changed span is empty (pure
+  // insertion / deletion on the other side) keeps its plain text node.
+  type MarkedRow = {
+    row: DiffRow;
+    left: [string, string, string] | null;
+    right: [string, string, string] | null;
+  };
+  function splitAt(text: string, span: Span): [string, string, string] {
+    return [text.slice(0, span.start), text.slice(span.start, span.end), text.slice(span.end)];
+  }
+  const model = $derived(
+    segments.map((seg) =>
+      seg.type === "gap"
+        ? seg
+        : {
+            type: "rows" as const,
+            rows: seg.rows.map((row): MarkedRow => {
+              if (row.kind !== "mod" || row.left === null || row.right === null) {
+                return { row, left: null, right: null };
+              }
+              const spans = intraLineSpans(row.left, row.right);
+              return {
+                row,
+                left: spans.a.start < spans.a.end ? splitAt(row.left, spans.a) : null,
+                right: spans.b.start < spans.b.end ? splitAt(row.right, spans.b) : null,
+              };
+            }),
+          },
+    ),
+  );
 
   const kindLabel = $derived(
     view?.commitHash
@@ -106,21 +142,24 @@
           <span class="ln"></span><span class="cell">{diffPathOf(result.text, "old") ?? "(new file)"}</span>
           <span class="ln"></span><span class="cell">{diffPathOf(result.text, "new") ?? "(deleted)"}</span>
         </div>
-        {#each segments as seg, si (si)}
+        {#each model as seg, si (si)}
           {#if seg.type === "gap"}
             <div class="gap">
               <span>⋯ {seg.count} unchanged line{seg.count > 1 ? "s" : ""}</span>
               {#if seg.context}<span class="ctx-info">{seg.context}</span>{/if}
             </div>
           {:else}
-            {#each seg.rows as row, ri (ri)}
+            {#each seg.rows as m, ri (ri)}
               <!-- One grid row = old side | new side (side-by-side like VS
-                   Code, owner 2026-10-10 review). -->
+                   Code, owner 2026-10-10 review). A modified line's changed
+                   part sits in its own span.mark (spec-028 D1); the three
+                   pieces are written adjacently on purpose — the cell is
+                   pre-wrap, any whitespace between them would show. -->
               <div class="trow">
-                <span class="ln">{row.leftNo ?? ""}</span>
-                <span class="cell old {sideClass(row, 'old')}" class:filled={row.left !== null}>{row.left ?? ""}</span>
-                <span class="ln">{row.rightNo ?? ""}</span>
-                <span class="cell new {sideClass(row, 'new')}" class:filled={row.right !== null}>{row.right ?? ""}</span>
+                <span class="ln">{m.row.leftNo ?? ""}</span>
+                <span class="cell old {sideClass(m.row, 'old')}" class:filled={m.row.left !== null}>{#if m.left === null}{m.row.left ?? ""}{:else}<span>{m.left[0]}</span><span class="mark">{m.left[1]}</span><span>{m.left[2]}</span>{/if}</span>
+                <span class="ln">{m.row.rightNo ?? ""}</span>
+                <span class="cell new {sideClass(m.row, 'new')}" class:filled={m.row.right !== null}>{#if m.right === null}{m.row.right ?? ""}{:else}<span>{m.right[0]}</span><span class="mark">{m.right[1]}</span><span>{m.right[2]}</span>{/if}</span>
               </div>
             {/each}
           {/if}
@@ -266,6 +305,18 @@
       color-mix(in srgb, var(--text-muted) 10%, transparent) 6px,
       color-mix(in srgb, var(--text-muted) 10%, transparent) 12px
     );
+  }
+
+  /* The changed PART of a modified line (spec-028 D1): a stronger tint of
+     the side's own colour — the cell tint still says "this line changed",
+     the mark says "here". Contrast of --text on both mixes is ≥ 4.5. */
+  .cell .mark {
+    background: color-mix(in srgb, var(--git-del-bg) 45%, var(--git-d));
+    border-radius: 2px;
+  }
+
+  .cell.new .mark {
+    background: color-mix(in srgb, var(--git-add-bg) 45%, var(--git-a));
   }
 
   .gap {

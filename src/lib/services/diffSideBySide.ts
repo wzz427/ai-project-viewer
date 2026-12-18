@@ -130,3 +130,49 @@ export function parseUnifiedDiff(text: string): DiffSegment[] {
   flushRows();
   return segments;
 }
+
+/**
+ * Which part of a modified line actually differs (spec-028 D1 / R11, owner
+ * 2026-12-17 "按推荐来，开工"): the changed span on each side of a pair.
+ * The common prefix and suffix are trimmed off; what is left in the middle
+ * is the changed part — empty on the untouched side of a pure insertion or
+ * deletion. A character diff inside the middle (VS Code runs one) is
+ * deliberately NOT attempted: a real edit leaves a short middle, and a
+ * Myers diff over long minified lines would be O(n²) per row on the UI
+ * thread. Two separate edits on one line therefore read as one span that
+ * covers both plus the unchanged text between them.
+ */
+export interface Span {
+  /** index of the first changed unit */
+  start: number;
+  /** exclusive; `start === end` means nothing to mark */
+  end: number;
+}
+
+function isLowSurrogate(unit: number): boolean {
+  return unit >= 0xdc00 && unit <= 0xdfff;
+}
+
+export function intraLineSpans(a: string, b: string): { a: Span; b: Span } {
+  const min = Math.min(a.length, b.length);
+  let prefix = 0;
+  while (prefix < min && a.charCodeAt(prefix) === b.charCodeAt(prefix)) prefix++;
+  // Never cut a surrogate pair in half: if the first mismatching unit is a
+  // low surrogate, its (matching) high surrogate is the last unit of the
+  // prefix — step back so the whole character belongs to the middle.
+  if (prefix > 0 && prefix < min && isLowSurrogate(a.charCodeAt(prefix))) prefix--;
+  const room = min - prefix;
+  let suffix = 0;
+  while (suffix < room
+         && a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix)) {
+    suffix++;
+  }
+  // Same rule at the other boundary: the first unit of the suffix is a low
+  // surrogate shared by both sides while its high surrogate differs — move
+  // the low surrogate into the middle so each side keeps a whole character.
+  if (suffix > 0 && suffix < room && isLowSurrogate(a.charCodeAt(a.length - suffix))) suffix--;
+  return {
+    a: { start: prefix, end: a.length - suffix },
+    b: { start: prefix, end: b.length - suffix },
+  };
+}

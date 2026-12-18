@@ -251,6 +251,31 @@ def instance_a(page):
           and "Working Tree" in head and adds > 0 and dels > 0
           and "unchanged" in gap,
           f"head={head!r} +{adds} -{dels} gap={gap!r}")
+    # 0.8.42 (spec-028 D1): a modified row paints the changed PART of the
+    # line, not only the whole cell. a.ts's working diff turns line 15 from
+    # "line 15" into "EDITED 15" — no common prefix, suffix " 15" — so the
+    # marks must read exactly "line" (old) and "EDITED" (new); context rows
+    # carry none; a mark's background is stronger than its cell's own.
+    intra = page.evaluate("""() => {
+      const rows = [...document.querySelectorAll('.diff-viewer .trow')];
+      const row = rows.find(r => r.querySelector('.cell.old')?.innerText === 'line 15');
+      if (!row) return null;
+      const marks = [...row.querySelectorAll('.mark')].map(m => ({
+        text: m.innerText, bg: getComputedStyle(m).backgroundColor }));
+      return { old: row.querySelector('.cell.old').innerText,
+               new: row.querySelector('.cell.new').innerText,
+               marks,
+               cellBg: getComputedStyle(row.querySelector('.cell.old')).backgroundColor,
+               ctxMarks: rows.filter(r => !r.querySelector('.cell.chg'))
+                 .reduce((n, r) => n + r.querySelectorAll('.mark').length, 0) };
+    }""")
+    check("git_diff_intra_line_marks",
+          intra is not None and intra["old"] == "line 15" and intra["new"] == "EDITED 15"
+          and [m["text"] for m in intra["marks"]] == ["line", "EDITED"]
+          and all(m["bg"] != intra["cellBg"] and m["bg"] != "rgba(0, 0, 0, 0)"
+                  for m in intra["marks"])
+          and intra["ctxMarks"] == 0,
+          str(intra))
     check("git_diff_hides_file_tabs",
           page.locator(".file-tab").count() == 0,
           f"file tabs visible: {page.locator('.file-tab').count()}")
@@ -297,7 +322,10 @@ def instance_a(page):
     check("git_diff_guard_too_large",
           too.count() == 1 and "too large" in too.inner_text().lower()
           and page.locator(".diff-viewer .too-large button",
-                           has_text="Open in VS Code").count() == 1)
+                           has_text="Open in VS Code").count() == 1
+          # 0.8.42 (spec-028 D1): the truncated branch renders no row at all,
+          # so the intra-line pass never touches a 30,000-line diff.
+          and page.locator(".diff-viewer .trow").count() == 0)
     page.locator(".diff-viewer .close").click()
 
     # V10: letters on FILE rows only (folders never aggregate, §47/§48).
