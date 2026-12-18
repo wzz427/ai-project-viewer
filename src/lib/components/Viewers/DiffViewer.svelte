@@ -152,14 +152,19 @@
             {#each seg.rows as m, ri (ri)}
               <!-- One grid row = old side | new side (side-by-side like VS
                    Code, owner 2026-10-10 review). A modified line's changed
-                   part sits in its own span.mark (spec-028 D1); the three
-                   pieces are written adjacently on purpose — the cell is
-                   pre-wrap, any whitespace between them would show. -->
+                   part sits in its own span.mark (spec-028 D1); the unchanged
+                   prefix and suffix stay bare text nodes around it — ONE
+                   element per mark, not three. Measured 2026-12-18 on a
+                   19,800-line diff (every line modified, just under the §72
+                   guard): three spans a side added ~59k elements and up to
+                   +0.6 GB of renderer memory; elements cost far more than
+                   text. Nothing may sit between the three pieces — the cell
+                   is pre-wrap, any whitespace would show. -->
               <div class="trow">
                 <span class="ln">{m.row.leftNo ?? ""}</span>
-                <span class="cell old {sideClass(m.row, 'old')}" class:filled={m.row.left !== null}>{#if m.left === null}{m.row.left ?? ""}{:else}<span>{m.left[0]}</span><span class="mark">{m.left[1]}</span><span>{m.left[2]}</span>{/if}</span>
+                <span class="cell old {sideClass(m.row, 'old')}" class:filled={m.row.left !== null}>{#if m.left === null}{m.row.left ?? ""}{:else}{m.left[0]}<span class="mark">{m.left[1]}</span>{m.left[2]}{/if}</span>
                 <span class="ln">{m.row.rightNo ?? ""}</span>
-                <span class="cell new {sideClass(m.row, 'new')}" class:filled={m.row.right !== null}>{#if m.right === null}{m.row.right ?? ""}{:else}<span>{m.right[0]}</span><span class="mark">{m.right[1]}</span><span>{m.right[2]}</span>{/if}</span>
+                <span class="cell new {sideClass(m.row, 'new')}" class:filled={m.row.right !== null}>{#if m.right === null}{m.row.right ?? ""}{:else}{m.right[0]}<span class="mark">{m.right[1]}</span>{m.right[2]}{/if}</span>
               </div>
             {/each}
           {/if}

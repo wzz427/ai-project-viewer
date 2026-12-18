@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Phase 7 Git review suite (spec-007 V5-V10; zero disturbance).
 
-Three isolated instances against one generated fixture (V1.5 §174):
+Four isolated instances against generated fixtures (V1.5 §174):
   A. BigRepo root        — normal repo mode (badge = whole-repo unique).
   B. BigRepo\\apps\\viewer — subdirectory scope (§174 seven checks).
   C. AIV-TestProject      — non-git project (§152).
+  D. Stress               — a diff just under the §72 guard, every line
+                           modified (0.8.42, spec-028 D1).
 
 The fixture is rebuilt from scratch each run under %TEMP%\\aiv-p7-gitscope
 (deterministic letters/counts; nothing on the owner's desktop is touched).
@@ -473,8 +475,86 @@ def instance_c(page):
           page.locator(".project-tabs .tab .git-state").count() == 0)
 
 
+# --------------------------------------------------------------------------
+# Instance D (0.8.42, spec-028 D1): a diff just under the §72 guard with
+# EVERY line modified — the worst case for the intra-line pass, which runs
+# once per rendered modified row (9,900 rows = 19,800 diff lines < 20,000).
+# Correctness at that size, opening well inside a bound (a character diff
+# inside the row or a per-row re-render would run past it), and the rows
+# gone again on close.
+
+STRESS = os.path.join(SCOPE_ROOT, "Stress")
+STRESS_LINES = 9900
+
+
+def stress_line(i, shift):
+    # only the compute() argument differs between the two versions
+    return ('export const value%05d = compute(%d, "item-%d"); '
+            "// tail that makes the line long enough %d\n" % (i, i + shift, i, i))
+
+
+def build_stress_fixture():
+    os.makedirs(STRESS)
+    path = os.path.join(STRESS, "big.ts")
+    wf(path, "".join(stress_line(i, 0) for i in range(STRESS_LINES)))
+    sh(STRESS, "init", "-q", "-b", "main")
+    sh(STRESS, "config", "user.email", "t@example.com")
+    sh(STRESS, "config", "user.name", "T")
+    sh(STRESS, "add", "-A")
+    sh(STRESS, "commit", "-q", "-m", "base")
+    wf(path, "".join(stress_line(i, 7) for i in range(STRESS_LINES)))
+
+
+def instance_stress(page):
+    open_git_panel(page)
+    loc = page.locator('.git-panel .entry[title="big.ts"]')
+    deadline = time.time() + 15
+    while time.time() < deadline and not loc.count():
+        time.sleep(0.4)
+    base = page.evaluate("document.querySelectorAll('*').length")
+    t0 = time.perf_counter()
+    loc.first.click()
+    while time.perf_counter() - t0 < 30:
+        if page.evaluate("document.querySelectorAll('.diff-viewer .trow').length") >= STRESS_LINES:
+            break
+        time.sleep(0.05)
+    secs = time.perf_counter() - t0
+    info = page.evaluate(r"""() => {
+      const marks = [...document.querySelectorAll('.diff-viewer .mark')];
+      const rows = [...document.querySelectorAll('.diff-viewer .trow')];
+      const texts = r => [...r.querySelectorAll('.mark')].map(m => m.innerText);
+      return {
+        tooLarge: !!document.querySelector('.diff-viewer .too-large'),
+        rows: rows.length,
+        marks: marks.length,
+        numeric: marks.every(m => /^\d+$/.test(m.innerText)),
+        first: rows.length ? texts(rows[0]) : [],
+        last: rows.length ? texts(rows[rows.length - 1]) : [],
+      };
+    }""")
+    # 9,899 -> 9,906 share their first digit, so prefix/suffix trimming
+    # leaves "899" / "906" on the last row (row 0: "0" / "7").
+    check("git_diff_near_limit_marks_every_row",
+          not info["tooLarge"] and info["rows"] == STRESS_LINES
+          and info["marks"] == 2 * STRESS_LINES and info["numeric"]
+          and info["first"] == ["0", "7"]
+          and info["last"] == ["899", "906"],
+          str(info))
+    # 2026-12-18 on the dev machine: 1.9 s before the feature, ~2.3 s with
+    # it (CDP-polled). 10 s leaves room for a slower machine and still
+    # fails on any per-row blow-up.
+    check("git_diff_near_limit_opens_under_10s", secs < 10, f"{secs:.2f}s")
+    page.locator(".diff-viewer .close").click()
+    time.sleep(0.5)
+    left = page.evaluate("document.querySelectorAll('*').length")
+    check("git_diff_near_limit_close_releases_rows",
+          page.locator(".diff-viewer").count() == 0 and left <= base + 50,
+          f"elements {base} -> {left}")
+
+
 def main():
     build_fixture()
+    build_stress_fixture()
     run_instance(BIG, os.path.join(os.environ["TEMP"], "aiv-p7git-a.json"),
                  9261, instance_a)
     run_instance(VIEWER, os.path.join(os.environ["TEMP"], "aiv-p7git-b.json"),
@@ -492,6 +572,8 @@ def main():
         f.write("print('non-git')\n")
     run_instance(plain_tmp, os.path.join(os.environ["TEMP"], "aiv-p7git-c.json"),
                  9263, instance_c)
+    run_instance(STRESS, os.path.join(os.environ["TEMP"], "aiv-p7git-d.json"),
+                 9264, instance_stress)
     print(json.dumps(results, indent=1, ensure_ascii=False))
     if FAIL:
         raise SystemExit(f"FAILED: {FAIL}")
