@@ -17,7 +17,6 @@
 | `git status` 列着没改过的文件,发布闸拒发 | git 只比了索引里的大小缓存;`git add` 才刷新 | **L55** |
 | 更新重启后某个旗标 / 环境补丁丢了 | relaunch 继承父进程 env,补丁不幂等 | **L48** |
 | 含中文的 .ps1 报「意外的属性 DllImport」式解析错 | 无 BOM 的 UTF-8 被 PowerShell 5.1 按 GBK 读 | **L2** |
-| `pnpm create` / `pnpm dlx` 连不上 npmjs | 它们不吃 `--registry` | **L1** |
 
 ## 要结束进程 / 找窗口 / 连调试口
 
@@ -51,6 +50,7 @@
 
 | 症状(报错字眼)| 一句话因 | 看 |
 |---|---|---|
+| 给大列表的每一行加装饰后,最大的那种文件打开变慢、内存翻倍 | 每个元素都比文本贵一个量级;小夹具量不出来,守卫里配一条界线内最大的夹具 | **L67** |
 | watcher 一启动主界面卡死几分钟 | notify-debouncer 的 FileIdMap 在 `watch()` 里全树 walk + 逐文件开句柄;同步命令占着主线程 | **L36**、**L35** |
 | Windows 上 rename 事件配对错 / 幻影改名 | rename 是单个 `Name(Both)` 事件带 [from,to] | **L33** |
 | `$effect` 里 UI 饿死、点击没反应 | 读自己写的状态的异步函数进 `$effect` 前没 `untrack` | docs/testing.md 0.8.6 行 |
