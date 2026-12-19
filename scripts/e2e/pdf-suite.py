@@ -13,14 +13,16 @@ import sys
 import time
 
 from playwright.sync_api import sync_playwright
+import psutil
 
 import aivlaunch
 
-EXE = Path = None
 import pathlib
 # release since 0.8.9: same binary phase3 drives — a debug-only EXE here
-# silently tested a stale/unbuilt flavor.
-EXE = pathlib.Path(r"C:\Users\wzzpk\Desktop\PyProjects\VibeCoding\ProjectViewer\src-tauri\target\release\ai-project-viewer.exe")
+# silently tested a stale/unbuilt flavor. Path derived from this file
+# (2026-12-19: the hardcoded one still named the repo's pre-move location
+# under Desktop\PyProjects, so the suite could not launch at all).
+EXE = pathlib.Path(__file__).resolve().parents[2] / "src-tauri" / "target" / "release" / "ai-project-viewer.exe"
 PROJECT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "AIV-TestProject")  # in-repo fixture (owner 2026-10-24)
 STATE = os.path.expandvars(r"%TEMP%\aiv-p5-test-state.json")
 CDP = 9225
@@ -63,6 +65,74 @@ def tree_click(pg, name):
 
 def canvases(pg):
     return pg.locator(".pdf-viewer canvas").count()
+
+
+def release_cycles(pw):
+    """spec-028 N4 (2026-12-19): closing a PDF must RELEASE what the open
+    allocated — every time, not "when the browser next collects garbage".
+    Five open/close cycles used to leave the renderer +22 MB per cycle
+    (detached canvases keep their bitmaps until a GC that nothing in an idle
+    viewer triggers) and one pdf.js FontFace per cycle on document.fonts.
+    Four cycles on a FRESH instance: the renderer starts at ~45 MB there, so
+    one leaked canvas per cycle (~17 MB at DPR 2) stands clear of the noise.
+    (Tried on the main instance first: by then it holds ~1.6 GB of decoded
+    scan pages and that cache breathes ±60 MB between readings.) Returns
+    (renderer private MB 8 s after each close, fonts before, fonts after)."""
+    state = os.path.expandvars(r"%TEMP%\aiv-p5-release-state.json")
+    if os.path.exists(state):
+        os.remove(state)
+    proc = aivlaunch.launch(str(EXE), PROJECT, state, CDP + 1)
+    try:
+        browser = None
+        for _ in range(60):
+            try:
+                browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{CDP + 1}")
+                break
+            except Exception:
+                time.sleep(0.5)
+        if browser is None:
+            raise RuntimeError("CDP never came up (release instance)")
+        pg = browser.contexts[0].pages[0]
+        pg.wait_for_selector(".file-tree", timeout=20000)
+        tree_click(pg, "pdf")
+        pg.wait_for_timeout(300)
+
+        def renderer_private_mb():
+            try:
+                for p in psutil.Process(proc.pid).children(recursive=True):
+                    try:
+                        if p.name().lower() == "msedgewebview2.exe" and any(
+                                a.startswith("--type=renderer") for a in p.cmdline()):
+                            return p.memory_full_info().private / 1e6
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        continue
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                pass
+            return 0.0
+
+        pg.wait_for_timeout(1500)
+        fonts_base = pg.evaluate("() => document.fonts.size")
+        after = []
+        for _ in range(4):
+            tree_click(pg, "sample-100p-text.pdf")
+            pg.wait_for_selector(".pdf-viewer canvas", timeout=30000)
+            pg.wait_for_timeout(1500)
+            for _ in range(5):
+                pg.evaluate(
+                    "() => { const s = document.querySelector('.pdf-viewer .scroller');"
+                    " if (s) s.scrollTop = s.scrollHeight; }")
+                pg.wait_for_timeout(300)
+            pg.wait_for_timeout(1000)
+            pg.locator(".file-tab", has_text="sample-100p-text.pdf").first.click(button="right")
+            pg.locator(".menu button", has_text="Close Tab").first.click()
+            pg.wait_for_selector(".pdf-viewer", state="detached", timeout=10000)
+            pg.wait_for_timeout(8000)
+            after.append(renderer_private_mb())
+        fonts_after = pg.evaluate("() => document.fonts.size")
+        browser.close()
+        return after, fonts_base, fonts_after
+    finally:
+        aivlaunch.kill_tree(proc)
 
 
 def main():
@@ -360,6 +430,16 @@ def main():
 
         browser.close()
         aivlaunch.kill_tree(proc)
+
+        # spec-028 N4 (release over repeated open/close) runs on its own
+        # instance — see release_cycles.
+        after, fonts_base, fonts_after = release_cycles(pw)
+        drift = after[-1] - after[0]
+        check("pdf_close_release_footprint_flat", abs(drift) < 40,
+              f"renderer private 8 s after close, cycles 1..4: {[round(a) for a in after]} MB; "
+              f"drift {drift:+.1f} (before the fix: about +22 per cycle)")
+        check("pdf_close_release_drops_pdf_fonts", fonts_after <= fonts_base,
+              f"document.fonts {fonts_base} -> {fonts_after}")
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

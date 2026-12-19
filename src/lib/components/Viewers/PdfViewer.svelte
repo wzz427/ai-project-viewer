@@ -143,6 +143,9 @@
       searchGen++;
       for (const t of activeRenders.values()) t.cancel();
       activeRenders.clear();
+      // Pages on screen at this moment never pass through releasePage —
+      // free their bitmaps here, before the tree is torn down.
+      for (const host of slots.values()) dropCanvases(host);
       slots.clear();
       renderedPages.clear();
       persistState();
@@ -300,6 +303,7 @@
         viewport: vp,
       }).render();
       if (doc !== d || !renderedPages.has(pageNo)) {
+        dropCanvases(host);
         host.replaceChildren();
         return;
       }
@@ -460,6 +464,20 @@
     }
   }
 
+  /** Free every canvas bitmap under `host` before it leaves the DOM. A
+   *  detached canvas keeps its bitmap until the browser's next garbage
+   *  collection, and nothing in an idle viewer makes enough garbage to
+   *  trigger one: five open/close cycles of a 100-page PDF left the
+   *  renderer +22 MB per cycle, linear (spec-028 N4, 2026-12-19). Resizing
+   *  to 0 releases the backing store synchronously, whatever happens to
+   *  the element object afterwards. */
+  function dropCanvases(host: HTMLElement | undefined) {
+    host?.querySelectorAll("canvas").forEach((c) => {
+      c.width = 0;
+      c.height = 0;
+    });
+  }
+
   function releasePage(pageNo: number) {
     // Cancel any render still pending for this page (M7): without this the
     // orphaned task would finish painting into a detached host.
@@ -468,7 +486,9 @@
     renderedPages.delete(pageNo);
     renderedScale.delete(pageNo);
     pageMarks.delete(pageNo); // the marks die with the detached layer
-    slots.get(pageNo)?.replaceChildren();
+    const host = slots.get(pageNo);
+    dropCanvases(host);
+    host?.replaceChildren();
   }
 
   // Zoom changes re-paint pages at the new size (renderVisible skips

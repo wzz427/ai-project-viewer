@@ -1,6 +1,6 @@
 [package]
 name = "ai-project-viewer"
-version = "0.8.43"
+version = "0.8.44"
 description = "AI Project Viewer - a lightweight project observer for AI agent programming workflows"
 authors = ["AI Project Viewer"]
 edition = "2021"
