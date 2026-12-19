@@ -235,9 +235,18 @@ def scenario_three(pg, check, roots):
                 t.querySelector('.tab-name').textContent,
                 t.querySelector('.git-state')?.getAttribute('data-state') ?? null]))""")
 
+    # Wait for EVERY project that is expected to show an icon (the two git
+    # repos; MyProxy shows none, so there is nothing to wait for). Waiting
+    # for one and asserting on the other made the check a race on git-status
+    # latency across real repos — 2026-12-19 QuantTrading's scan landed a
+    # moment after AgentCopernicus's on a busy desktop and the guard went
+    # red twice (its geometry twin reads the same `icons`).
+    def icons_landed(s):
+        return s.get("AgentCopernicus") is not None and s.get("QuantTrading") is not None
+
     t_wait = time.time()
     states = icon_states()
-    while states.get("AgentCopernicus") is None and time.time() - t_wait < 15:
+    while not icons_landed(states) and time.time() - t_wait < 15:
         time.sleep(0.1)
         states = icon_states()
     took = round(time.time() - t_wait, 2)
