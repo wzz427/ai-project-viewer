@@ -105,6 +105,46 @@ def check(name, ok, detail=""):
     if not ok:
         FAIL.append(name)
 
+
+def idle_cpu_split(proc, seconds):
+    """CPU-seconds of the instance's whole tree over `seconds`, returned as
+    (ours, browser). ours = the Rust app and every non-browser WebView2
+    child (renderer, GPU, utilities) — the code this repo owns; browser =
+    the msedgewebview2.exe without --type=, the one that answers window
+    messages and UI Automation requests sent by OTHER programs."""
+    import psutil
+
+    def snap():
+        out = {}
+        try:
+            root = psutil.Process(proc.pid)
+            procs = [root] + root.children(recursive=True)
+        except psutil.Error:
+            return out
+        for p in procs:
+            try:
+                t = p.cpu_times()
+                is_browser = (p.name().lower() == "msedgewebview2.exe" and not any(
+                    a.startswith("--type=") for a in p.cmdline()))
+                out[p.pid] = (t.user + t.system, is_browser)
+            except psutil.Error:
+                continue
+        return out
+
+    a = snap()
+    t_end = time.time() + seconds
+    while time.time() < t_end:
+        time.sleep(0.2)
+    b = snap()
+    ours = browser = 0.0
+    for pid, (c, is_b) in b.items():
+        if pid in a:
+            if is_b:
+                browser += c - a[pid][0]
+            else:
+                ours += c - a[pid][0]
+    return ours, browser
+
 with sync_playwright() as p:
     for _ in range(60):
         try:
@@ -120,6 +160,21 @@ with sync_playwright() as p:
     # mermaid rendered yet res_count('mermaid')==0). Raise it at boot so
     # the whole session's fetches stay visible.
     page.evaluate("() => performance.setResourceTimingBufferSize(10000)")
+
+    # --- idle reading (spec-028 N2 / lesson L69 ④): 20 s with nobody
+    # touching the instance. Gated on OUR processes only. The WebView2
+    # browser process can be kept busy by another program reading this
+    # window through UI Automation — 2026-12-19: an untouched instance spent
+    # 2.5–3.7 CPU-s/min there while a tool on this desktop scraped it — and
+    # that is not this app's code; it is recorded and spelled out instead.
+    time.sleep(3)
+    idle_ours, idle_browser = idle_cpu_split(proc, 20)
+    print(f"[idle] ours {idle_ours:.2f} CPU-s/20s, browser process {idle_browser:.2f}")
+    check("idle_cpu_ours_low", idle_ours < 0.5,
+          f"app+renderer+GPU+utilities {idle_ours:.2f} CPU-s/20s (bar 0.5); browser process "
+          f"{idle_browser:.2f}"
+          + (" — HIGH: another program is reading this window through UI Automation "
+             "(spec-028 N2), not our code" if idle_browser >= 0.4 else ""))
 
     def tree_row(name):
         return page.locator(".file-tree .row", has=page.locator(".name", has_text=name)).first

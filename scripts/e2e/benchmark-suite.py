@@ -127,11 +127,15 @@ def main_hwnd(pid):
     return max(hits)[1] if hits else 0
 
 
-def first_window_ms(proc, timeout_s=20):
+def first_window_ms(proc, timeout_s=20, since=None):
     """Popen -> main window CREATED (pid + title prefix; under AIV_HIDDEN it
-    is never shown, so this is the window-object timestamp, not 'visible')."""
-    t0 = time.perf_counter()
-    deadline = t0 + timeout_s
+    is never shown, so this is the window-object timestamp, not 'visible').
+    `since` = a perf_counter taken right after Popen: pass it whenever the
+    window may already exist when this is called, otherwise the clock starts
+    late and the answer is always 0 (tiers B/D did exactly that until
+    2026-12-19 — their "startup" was a constant)."""
+    t0 = since if since is not None else time.perf_counter()
+    deadline = time.perf_counter() + timeout_s
     while time.perf_counter() < deadline:
         if main_hwnd(proc.pid):
             return int((time.perf_counter() - t0) * 1000)
@@ -200,6 +204,37 @@ def cpu_seconds(proc):
     return total
 
 
+def cpu_split(proc):
+    """(ours, browser) CPU-seconds so far for the tree. ours = the Rust app
+    and every non-browser WebView2 child (renderer, GPU, utilities) — this
+    repo's code; browser = the msedgewebview2.exe without --type=, which
+    also serves window messages and UI Automation requests sent by OTHER
+    programs (spec-028 N2: on 2026-12-19 an untouched instance spent
+    2.5–3.7 CPU-s/min there while a tool on the desktop scraped it)."""
+    ours = browser = 0.0
+    for p in tree_procs(proc):
+        try:
+            t = p.cpu_times()
+            c = t.user + t.system
+            if p.name().lower() == "msedgewebview2.exe" and not any(
+                    a.startswith("--type=") for a in p.cmdline()):
+                browser += c
+            else:
+                ours += c
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return ours, browser
+
+
+def cpu_window_split(proc, seconds):
+    o0, b0 = cpu_split(proc)
+    t_end = time.time() + seconds
+    while time.time() < t_end:
+        time.sleep(0.05)
+    o1, b1 = cpu_split(proc)
+    return o1 - o0, b1 - b0
+
+
 def cpu_window(proc, seconds, sampler=None, sample_every=0.3):
     """CPU-seconds consumed by the tree over `seconds`; optional concurrent
     callback (sampler(now)) fired every sample_every for responsiveness."""
@@ -225,6 +260,54 @@ def webview_count(proc):
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
     return n
+
+
+class _UNICODE_STRING(ctypes.Structure):
+    """Win32 UNICODE_STRING on x64: two USHORTs, 4 bytes of padding, a pointer."""
+    _fields_ = [("Length", wt.USHORT), ("MaximumLength", wt.USHORT),
+                ("Buffer", ctypes.c_void_p)]
+
+
+_NT = ctypes.WinDLL("ntdll")
+_NT.NtQuerySystemInformation.argtypes = [wt.ULONG, ctypes.c_void_p, wt.ULONG,
+                                         ctypes.POINTER(wt.ULONG)]
+_NT.NtQuerySystemInformation.restype = ctypes.c_int
+_PROC_TABLE = ctypes.create_string_buffer(32 * 1024 * 1024)
+_PROC_TABLE_ADDR = ctypes.addressof(_PROC_TABLE)
+
+
+def children_created(root_pid, name, seconds, seen):
+    """Poll the system process table for ~`seconds` and add every process
+    named `name` whose parent is `root_pid` to the set `seen`, keyed by
+    (pid, creation time) so a reused pid counts twice. Returns the number of
+    table reads. Exact for a process that lives longer than one read (~5 ms)
+    — unlike glancing at the tree every write, which only counted whatever
+    happened to be alive at that instant (spec-028 N3: 2026-12-19's "133"
+    was a fraction of the real number)."""
+    reads = 0
+    low = name.lower()
+    t_end = time.time() + seconds
+    while time.time() < t_end:
+        ret = wt.ULONG()
+        if (_NT.NtQuerySystemInformation(5, _PROC_TABLE_ADDR, len(_PROC_TABLE),
+                                         ctypes.byref(ret)) & 0xFFFFFFFF) == 0:
+            a = _PROC_TABLE_ADDR
+            off = 0
+            while True:
+                nxt = wt.ULONG.from_address(a + off).value
+                us = _UNICODE_STRING.from_address(a + off + 56)
+                if us.Buffer and us.Length:
+                    pname = ctypes.wstring_at(us.Buffer, us.Length // 2)
+                    if pname.lower() == low and \
+                            (ctypes.c_void_p.from_address(a + off + 88).value or 0) == root_pid:
+                        create = ctypes.c_longlong.from_address(a + off + 32).value
+                        seen.add((ctypes.c_void_p.from_address(a + off + 80).value, create))
+                if nxt == 0:
+                    break
+                off += nxt
+        reads += 1
+        time.sleep(0.002)
+    return reads
 
 
 def launch_bench(project, state, cdp=None, keep_state=False):
@@ -254,11 +337,13 @@ def park(proc, timeout_s=12):
 
 
 def connect(p, port):
-    for _ in range(80):
+    # 50 ms retry step: the caller may be timing from process start, and a
+    # 0.5 s step would quantise that clock to half seconds.
+    for _ in range(800):
         try:
             return p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
         except Exception:
-            time.sleep(0.5)
+            time.sleep(0.05)
     raise TimeoutError(f"CDP {port}")
 
 
@@ -366,14 +451,30 @@ def tier_a():
     rec("A", "idle_ram_webview_private_mb", round(priv - rust_priv, 1))
     rec("A", "idle_ram_ws_mb", round(ws, 1))
     check("A", "webview_procs_sane", 2 <= n_wv <= 12, f"{n_wv}")
-    cpu_hidden = cpu_window(proc, 60)
+    # Idle CPU is read as two numbers (spec-028 N2): "ours" is the code this
+    # repo owns and the gate for it; the browser process also answers
+    # requests from other programs (UI Automation), so it is gated apart and
+    # its failure line says what that means instead of reading like a
+    # regression in the app.
+    ours_hidden, browser_hidden = cpu_window_split(proc, 60)
+    cpu_hidden = ours_hidden + browser_hidden
     rec("A", "idle_cpu_hidden_s_per_60s", round(cpu_hidden, 2))
+    rec("A", "idle_cpu_hidden_ours_browser_s_per_60s",
+        [round(ours_hidden, 2), round(browser_hidden, 2)])
     show_main_offscreen(proc)
     time.sleep(2)
-    cpu_visible = cpu_window(proc, 60)
+    ours_visible, browser_visible = cpu_window_split(proc, 60)
+    cpu_visible = ours_visible + browser_visible
     rec("A", "idle_cpu_offscreen_visible_s_per_60s", round(cpu_visible, 2))
-    check("A", "idle_cpu_near_zero", cpu_visible < 1.2,
-          f"{cpu_visible:.2f} CPU-s/60s, offscreen-visible regime (#165)")
+    rec("A", "idle_cpu_ours_browser_s_per_60s",
+        [round(ours_visible, 2), round(browser_visible, 2)])
+    check("A", "idle_cpu_ours_near_zero", ours_visible < 0.6,
+          f"app + renderer + GPU + utilities {ours_visible:.2f} CPU-s/60s, "
+          f"offscreen-visible regime (#165)")
+    check("A", "idle_cpu_browser_near_zero", browser_visible < 0.6,
+          f"WebView2 browser process {browser_visible:.2f} CPU-s/60s — high on an untouched "
+          f"instance means another program on this desktop is reading the window through "
+          f"UI Automation (spec-028 N2), not our code")
     aivlaunch.kill_tree(proc)
     time.sleep(1.0)
 
@@ -449,14 +550,16 @@ def tier_b():
     state = os.path.join(BENCH, "b.json")
     port = 9333
     proc = launch_bench(fix, state, port)
+    t_spawn = time.perf_counter()           # process start: the startup clock
+    startup = first_window_ms(proc, since=t_spawn)
     hwnd = park(proc)
-    startup = first_window_ms(proc)
     rec("B", "startup_ms_cdp", startup)
     try:
         with sync_playwright() as p:
             browser = connect(p, port)
             page = browser.contexts[0].pages[0]
             wait_tree(page)
+            rec("B", "tree_ready_since_spawn_ms", int((time.perf_counter() - t_spawn) * 1000))
             time.sleep(3)
             priv0, ws0 = ram_mb(proc)
             rec("B", "ram_before_tabs_private_mb", round(priv0, 1))
@@ -665,13 +768,10 @@ def tier_d():
     state = os.path.join(BENCH, "d.json")
     port = 9335
     proc = launch_bench(fix, state, port)
+    t_spawn = time.perf_counter()
+    startup = first_window_ms(proc, since=t_spawn)
     hwnd = park(proc)
-    startup = first_window_ms(proc)
     rec("D", "startup_ms_cdp", startup)
-    b_startup = RESULTS.get("B.startup_ms_cdp", startup)
-    check("D", "startup_no_recursive_scan",
-          abs(startup - b_startup) <= 1500,
-          f"large {startup}ms vs normal {b_startup}ms (#169: 启动不递归扫描)")
     try:
         with sync_playwright() as p:
             browser = connect(p, port)
@@ -680,6 +780,22 @@ def tier_d():
             wait_tree(page, timeout_s=30)
             tree_ms = int((time.time() - t0) * 1000)
             rec("D", "file_tree_visible_ms", tree_ms)
+            tree_spawn_ms = int((time.perf_counter() - t_spawn) * 1000)
+            rec("D", "tree_ready_since_spawn_ms", tree_spawn_ms)
+            # #169: both clocks run from process start, so the comparison with
+            # tier B says whether 105k files cost startup time (window and
+            # tree). Run alone, B's numbers are absent and both fall back to
+            # this tier's own — the gate is then vacuous, by design.
+            b_startup = RESULTS.get("B.startup_ms_cdp", startup)
+            b_tree = RESULTS.get("B.tree_ready_since_spawn_ms", tree_spawn_ms)
+            check("D", "startup_no_recursive_scan",
+                  abs(startup - b_startup) <= 1500,
+                  f"large {startup}ms vs normal {b_startup}ms, window created since "
+                  f"process start (#169: 启动不递归扫描)")
+            check("D", "tree_ready_no_recursive_scan",
+                  abs(tree_spawn_ms - b_tree) <= 1500,
+                  f"large {tree_spawn_ms}ms vs normal {b_tree}ms, file tree shown since "
+                  f"process start (#169: 启动不递归扫描)")
             rows = page.locator(".file-tree .row").count()
             rec("D", "root_rows", rows)
             nm_rows = page.locator(
@@ -689,10 +805,17 @@ def tier_d():
             time.sleep(3)
             priv, ws = ram_mb(proc)
             rec("D", "ram_idle_private_mb", round(priv, 1))
-            cpu = cpu_window(proc, 30)
+            # Same ours/browser split as tier A (spec-028 N2): the watcher's
+            # cost is in our processes; the browser process is reported.
+            ours_d, browser_d = cpu_window_split(proc, 30)
+            cpu = ours_d + browser_d
             rec("D", "idle_cpu_seconds_per_30s", round(cpu, 2))
-            check("D", "watcher_idle_cpu_low", cpu < 1.5,
-                  f"{cpu:.2f} CPU-s/30s with watcher armed")
+            rec("D", "idle_cpu_ours_browser_s_per_30s",
+                [round(ours_d, 2), round(browser_d, 2)])
+            check("D", "watcher_idle_cpu_low", ours_d < 1.5,
+                  f"app + renderer + GPU + utilities {ours_d:.2f} CPU-s/30s with watcher armed "
+                  f"(browser process {browser_d:.2f}; external UI Automation traffic lands "
+                  f"there, spec-028 N2)")
             browser.close()
         # event storm inside node_modules: 300 writes in ~3s + 5s observe
         unresp = []
@@ -737,6 +860,10 @@ def tier_e():
         sh(fix, "config", "user.name", "Bench")
         sh(fix, "add", "-A")
         sh(fix, "commit", "-q", "-m", "seed")
+    # A reused fixture still holds the previous run's hammered files, so the
+    # next run started with badge 10 and failed its own "starts clean" gate
+    # (found 2026-12-19 on the second run of the day). Back to the seed.
+    sh(fix, "restore", ".")
     state = os.path.join(BENCH, "e.json")
     port = 9336
     proc = launch_bench(fix, state, port)
@@ -753,6 +880,8 @@ def tier_e():
 
             unresp = []
             git_pids = set()
+            git_exact = set()
+            reads = 0
 
             def poll(_now):
                 if hwnd and not native_ok(hwnd):
@@ -766,23 +895,28 @@ def tier_e():
 
             t_end = time.time() + 60
             i = 0
-            next_poll = 0.0
             while time.time() < t_end:
                 n = i % 10 + 1
                 wf(os.path.join(fix, f"f{n}.py"),
                    f"# v{i}\n" + "x = 2\n" * 60)
                 i += 1
-                if time.time() >= next_poll:
-                    poll(time.time())
-                    next_poll += 0.1
-                time.sleep(0.2)
+                reads += children_created(proc.pid, "git.exe", 0.17, git_exact)
+                poll(time.time())     # the old once-per-write glance (same 口径 as before)
             rec("E", "hammer_writes", i)
             rec("E", "git_exe_distinct_spawns", len(git_pids))
+            rec("E", "git_exe_spawns_exact", len(git_exact))
+            rec("E", "git_exe_spawns_capture_ratio",
+                round(len(git_pids) / len(git_exact), 2) if git_exact else None)
+            rec("E", "git_exe_table_reads", reads)
             check("E", "native_responsive", len(unresp) <= 2,
                   f"{len(unresp)} unresponsive samples (freeze-guard bar)")
-            check("E", "git_processes_bounded", len(git_pids) <= 150,
-                  f"{len(git_pids)} distinct git.exe in 60s for {i} writes "
-                  "(400ms 防抖理论顶≈150;口径:100ms 轮询采样,为下限)")
+            # one git snapshot per second at most while writes keep coming
+            # (gitStore refreshGitThrottled), three git.exe per snapshot:
+            # 60 s + settle -> 210 is the ceiling, with slack.
+            check("E", "git_processes_bounded", len(git_exact) <= 210,
+                  f"{len(git_exact)} git.exe in 60s for {i} writes, counted exactly "
+                  f"({len(git_pids)} seen by the old once-per-write glance); ceiling 210 = "
+                  f"one snapshot per second x three git.exe (§170: 不产生大量 Git Processes)")
             time.sleep(8)  # refreshGitNow settle after last write
             b1 = badge_int(page, timeout_s=20)
             rec("E", "badge_after", b1)

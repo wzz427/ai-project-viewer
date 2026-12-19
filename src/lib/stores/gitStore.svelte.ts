@@ -106,6 +106,49 @@ const inFlight = new Map<string, InFlight>();
  * in-flight fetch's follow-up rounds abort when the generation moved. */
 const generation = new Map<string, number>();
 
+// --- watcher-lane throttle (spec-028 N3) ----------------------------------
+
+/** Minimum spacing between two snapshots of one root while change batches
+ *  keep arriving. The watcher lane used to fetch once per batch; an agent
+ *  rewriting ten files delivers a batch every ~200 ms and every snapshot is
+ *  three git.exe processes, so the fetches ran back-to-back for as long as
+ *  the writes lasted. Leading edge fires at once, everything inside the gap
+ *  coalesces into ONE trailing fetch. No timer on the leading edge, so a
+ *  hidden window (frozen timer queue, lessons L28/L34) still refreshes
+ *  while writes continue; the trailing one simply waits for the wake. */
+const THROTTLE_MS = 1000;
+const lastFetchStarted = new Map<string, number>();
+const trailing = new Map<string, ReturnType<typeof setTimeout>>();
+
+function cancelTrailing(rootPath: string) {
+  const t = trailing.get(rootPath);
+  if (t) {
+    clearTimeout(t);
+    trailing.delete(rootPath);
+  }
+}
+
+/** Watcher-lane refresh: at most one git snapshot per root per THROTTLE_MS,
+ *  first request served immediately, last request never dropped. Other
+ *  callers (startup, ↻, focus, project switch) go through refreshGit /
+ *  refreshGitNow untouched. */
+export function refreshGitThrottled(rootPath: string): void {
+  const since = Date.now() - (lastFetchStarted.get(rootPath) ?? 0);
+  if (since >= THROTTLE_MS && !inFlight.has(rootPath)) {
+    void refreshGitNow(rootPath);
+    return;
+  }
+  if (!trailing.has(rootPath)) {
+    trailing.set(
+      rootPath,
+      setTimeout(() => {
+        trailing.delete(rootPath);
+        refreshGitThrottled(rootPath);
+      }, Math.max(THROTTLE_MS - since, 50)),
+    );
+  }
+}
+
 async function fetchInto(rootPath: string) {
   const st = projectGitState(rootPath);
   st.loading = true;
@@ -157,6 +200,11 @@ function startFetch(rootPath: string): Promise<void> {
   }
   const entry: InFlight = { wait: Promise.resolve(), dirty: false };
   const gen = generation.get(rootPath) ?? 0;
+  // Any fetch starting now reads the latest state: a throttled trailing
+  // fetch waiting for this root is superseded (changes that arrive DURING
+  // the fetch re-arm it through refreshGitThrottled).
+  lastFetchStarted.set(rootPath, Date.now());
+  cancelTrailing(rootPath);
   entry.wait = (async () => {
     do {
       entry.dirty = false;
@@ -244,6 +292,8 @@ export function markGitSeen(rootPath: string) {
 export function forgetGit(rootPath: string) {
   generation.set(rootPath, (generation.get(rootPath) ?? 0) + 1);
   seen.delete(rootPath);
+  lastFetchStarted.delete(rootPath);
+  cancelTrailing(rootPath);
   const cur = pending.get(rootPath);
   if (cur) {
     clearTimeout(cur.timer);

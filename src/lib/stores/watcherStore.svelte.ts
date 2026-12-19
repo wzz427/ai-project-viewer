@@ -3,7 +3,7 @@
  * side's debounced "fs-changed" batches for the ACTIVE project and drives
  * the EXISTING refresh pipeline — tree (refreshProject, same path as ↻),
  * open tabs (reloadFile: content + deleted state + rename retargeting),
- * git (refreshGitNow) — then toasts per §82 for the active tab only
+ * git (refreshGitThrottled) — then toasts per §82 for the active tab only
  * (spec-009 D4: background tabs update silently).
  *
  * 0.7.1 rework (owner startup-freeze, lessons L35): sustained writes make
@@ -12,11 +12,13 @@
  * arrive meanwhile MERGE into a pending batch (path unions, last rename
  * per source wins) and one trailing cycle picks them up (work is never
  * dropped, never piled up — the lane itself is the rate limiter).
- * ② NO setTimeout anywhere in the lane (L34: hidden WebView2 freezes the
+ * ② NO setTimeout on the lane's own path (L34: hidden WebView2 freezes the
  * timer queue — a pacing sleep would stall the lane until a wake; Rust's
- * 400 ms debounce already bounds batch rate). refreshGitNow stays a
- * direct call: git_snapshot became an async command (off the main
- * thread) in the same fix — that, not frontend pacing, is the cure.
+ * 400 ms debounce already bounds batch rate). git_snapshot is an async
+ * command (off the main thread) — that, not frontend pacing, is the cure
+ * for the freeze. The one timer that exists (gitStore's refreshGitThrottled,
+ * spec-028 N3) is fire-and-forget: the lane never awaits it, so a frozen
+ * queue only delays a badge refresh, never the tab/tree reloads.
  *
  * All debouncing is still Rust-side (D1); ordering inside a cycle matters:
  * renames apply FIRST (§84) so their From side never looks like a delete,
@@ -32,7 +34,7 @@ import {
   pruneRemovedDirs,
   refreshProject,
 } from "$lib/stores/fileTreeStore.svelte";
-import { refreshGitNow } from "$lib/stores/gitStore.svelte";
+import { refreshGitThrottled } from "$lib/stores/gitStore.svelte";
 import { toast } from "$lib/stores/toastStore.svelte";
 import { diagEvent } from "$lib/stores/diagnosticsStore.svelte";
 import { fileNameOf } from "$lib/services/viewerType";
@@ -133,8 +135,11 @@ async function processBatch(batch: FsChangeBatch) {
   // NOT debounced refreshGit: watcher events often arrive while the
   // window is hidden (tray), and hidden WebView2 pages FREEZE the timer
   // queue (lessons L28/L34) — the debounce would never fire until the
-  // window woke. The lane's pacing already bounds the rate, and
-  // git_snapshot itself is an async command (off the main thread, L35).
-  void refreshGitNow(root);
+  // window woke. git_snapshot itself is an async command (off the main
+  // thread, L35). Throttled, not once per batch (spec-028 N3): the lane
+  // delivers a batch every ~200 ms under a multi-file agent storm and
+  // each snapshot is three git.exe processes; the first fetch is immediate
+  // and the lane never awaits the throttle's trailing timer.
+  refreshGitThrottled(root);
   if (activeUpdatedName) toast(tf("toast.fileUpdated", { name: activeUpdatedName }));
 }
