@@ -98,49 +98,52 @@ def dump():
 
 _USER32 = ctypes.windll.user32
 _WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
-TITLE = "AI Project Viewer"
+# The native title has carried the version since 0.8.34 ("AI Project Viewer
+# 0.8.42"), so the exact-title match this file was written with went stale
+# and always timed out — found 2026-12-18 before the batch-end rerun.
+TITLE_PREFIX = "AI Project Viewer"
+
+
+def main_hwnd(pid):
+    """The pid's real main window: title PREFIX + largest client rect (the
+    single-instance sentinel and IME helpers share the prefix — same rule
+    as aivlaunch.main_window_of, lessons L42). 0 when it is not there yet.
+    Our own pid only: never touches owner windows."""
+    hits = []
+
+    def cb(hwnd, _):
+        owner = wt.DWORD()
+        _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid:
+            buf = ctypes.create_unicode_buffer(256)
+            _USER32.GetWindowTextW(hwnd, buf, 256)
+            if buf.value.startswith(TITLE_PREFIX):
+                rc = wt.RECT()
+                _USER32.GetClientRect(hwnd, ctypes.byref(rc))
+                hits.append(((rc.right - rc.left) * (rc.bottom - rc.top), hwnd))
+        return True
+
+    _USER32.EnumWindows(_WNDENUMPROC(cb), 0)
+    return max(hits)[1] if hits else 0
 
 
 def first_window_ms(proc, timeout_s=20):
-    """Popen -> main window CREATED (title match; under AIV_HIDDEN it is
-    never shown, so this is the window-object timestamp, not 'visible')."""
+    """Popen -> main window CREATED (pid + title prefix; under AIV_HIDDEN it
+    is never shown, so this is the window-object timestamp, not 'visible')."""
     t0 = time.perf_counter()
     deadline = t0 + timeout_s
     while time.perf_counter() < deadline:
-        hits = []
-
-        def cb(hwnd, _):
-            buf = ctypes.create_unicode_buffer(64)
-            _USER32.GetWindowTextW(hwnd, buf, 64)
-            owner = wt.DWORD()
-            _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-            if owner.value == proc.pid and buf.value == TITLE:
-                hits.append(hwnd)
-            return True
-
-        _USER32.EnumWindows(_WNDENUMPROC(cb), 0)
-        if hits:
+        if main_hwnd(proc.pid):
             return int((time.perf_counter() - t0) * 1000)
         time.sleep(0.02)
     return -1
 
 
 def find_main_hwnd(proc):
-    """Main window hwnd by (pid, title) — our own pid only, so this stays
-    inside the zero-disturbance rules (never touches owner windows)."""
-    hits = []
-
-    def cb(hwnd, _):
-        buf = ctypes.create_unicode_buffer(64)
-        _USER32.GetWindowTextW(hwnd, buf, 64)
-        owner = wt.DWORD()
-        _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == proc.pid and buf.value == TITLE:
-            hits.append(hwnd)
-        return True
-
-    _USER32.EnumWindows(_WNDENUMPROC(cb), 0)
-    return hits[0] if hits else 0
+    """Main window hwnd — aivlaunch.main_window_of (pid + title prefix +
+    largest client rect); our own pid only, so this stays inside the
+    zero-disturbance rules (never touches owner windows)."""
+    return aivlaunch.main_window_of(proc.pid, 2)
 
 
 def show_main_offscreen(proc):
@@ -228,6 +231,7 @@ def launch_bench(project, state, cdp=None, keep_state=False):
     """aivlaunch-style start, but project=None means NO AIV_TEST_PROJECT
     (tier A / preseeded tier C)."""
     aivlaunch._assert_dev_binary(EXE)
+    aivlaunch._assert_fresh_build(EXE)   # L29: never benchmark a stale exe
     aivlaunch.kill_strays()
     if os.path.exists(state) and not keep_state:
         os.remove(state)
@@ -241,7 +245,9 @@ def launch_bench(project, state, cdp=None, keep_state=False):
 
 
 def park(proc, timeout_s=12):
-    hwnd = aivlaunch.window_of(proc.pid, timeout_s)
+    # main_window_of, not the older window_of: under AIV_HIDDEN the
+    # visible-first match is the single-instance sentinel (lessons L42)
+    hwnd = aivlaunch.main_window_of(proc.pid, timeout_s)
     if hwnd:
         aivlaunch.park_offscreen(hwnd)
     return hwnd
@@ -372,14 +378,19 @@ def tier_a():
     time.sleep(1.0)
 
     # --- startup x3 with CDP: window-created + frontend-ready ---
-    win_ms, rdy_ms = [], []
+    win_ms, rdy_ms, rdy_spawn_ms = [], [], []
     with sync_playwright() as pw:
         for i in range(3):
             port = 9330 + i
+            # t0 = the October 口径 (it includes this script's own pre-launch
+            # work: exp-binary scan, fresh-build walk, PowerShell stray sweep);
+            # t_spawn = process start, the app's real startup (added
+            # 2026-12-19: the sweep alone costs a few hundred ms).
             t0 = time.perf_counter()
             proc = launch_bench(None, state, cdp=port)
+            t_spawn = time.perf_counter()
             win_ms.append(first_window_ms(proc))
-            rdy = -1
+            rdy = rdy_spawn = -1
             deadline = time.time() + 40
             browser = None
             while time.time() < deadline:
@@ -396,7 +407,9 @@ def tier_a():
                         try:
                             if page.evaluate(
                                     "() => document.body.children.length"):
-                                rdy = int((time.perf_counter() - t0) * 1000)
+                                now = time.perf_counter()
+                                rdy = int((now - t0) * 1000)
+                                rdy_spawn = int((now - t_spawn) * 1000)
                                 break
                         except Exception:
                             pass
@@ -404,13 +417,18 @@ def tier_a():
                 finally:
                     browser.close()
             rdy_ms.append(rdy)
+            rdy_spawn_ms.append(rdy_spawn)
             aivlaunch.kill_tree(proc)
             time.sleep(1.0)
     rec("A", "window_created_ms", win_ms)
     rec("A", "frontend_ready_ms", rdy_ms)
+    rec("A", "frontend_ready_since_spawn_ms", rdy_spawn_ms)
     check("A", "cold_start_le_2s", 0 < rdy_ms[0] <= 2000,
           f"frontend-ready {rdy_ms[0]}ms, window-created {win_ms[0]}ms "
           "(#164; 口径:CDP 前端就绪,零打扰下不可复刻可见窗口径)")
+    check("A", "cold_start_le_2s_since_spawn", 0 < rdy_spawn_ms[0] <= 2000,
+          f"frontend-ready {rdy_spawn_ms[0]}ms counted from process start "
+          "(the number above also contains this script's pre-launch work)")
     ram = RESULTS["A.idle_ram_private_mb"]
     check("A", "ram_target_150_reported", True,
           f"private {ram}MB vs #163 target 150MB — target 非 gate,判读见报告")
