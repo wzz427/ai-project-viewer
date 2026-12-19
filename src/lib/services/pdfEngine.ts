@@ -11,6 +11,12 @@
  * Owner 2026-10-02: closing the LAST pdf tab must also unload what
  * remains — the worker thread is terminated there so an idle app costs
  * nothing; the next open reloads everything.
+ *
+ * 2026-12-19 (spec-028 N4, heap-snapshot evidence): pdf.js files the port
+ * we hand it in a module-level slot and only ever REPLACES it, so the
+ * terminated thread object — with its listeners, their closures, our
+ * component scope and the whole DOM of the tab — stayed reachable until the
+ * next PDF open. The slot is now emptied when the engine is released.
  */
 
 import { tabsState } from "$lib/stores/tabsStore.svelte";
@@ -28,6 +34,14 @@ let worker: Worker | null = null;
  *  out from under tabs that are still rendering. */
 let fontsBaseline: Set<FontFace> | null = null;
 
+function kill(w: Worker | null): void {
+  try {
+    w?.terminate();
+  } catch {
+    // already dead — nothing to do
+  }
+}
+
 /**
  * Ensures the library is loaded and installs a FRESH worker for the
  * document that is about to open. Call once per document load.
@@ -40,11 +54,8 @@ export async function acquireLib(): Promise<PdfLib> {
   const WorkerCtor = (
     await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker")
   ).default;
-  try {
-    worker?.terminate();
-  } catch {
-    // previous document's destroy() already took it down
-  }
+  // previous document's destroy() already took it down
+  kill(worker);
   worker = new WorkerCtor();
   lib.GlobalWorkerOptions.workerPort = worker;
   return lib;
@@ -62,14 +73,19 @@ function pdfTabsRemain(): boolean {
  * Called from PdfViewer cleanup: when the last pdf tab is gone, kill the
  * worker thread and drop the library; the next open reloads everything.
  */
-export function releaseEngineIfIdle() {
+export function releaseEngineIfIdle(): void {
   if (pdfTabsRemain()) return;
-  try {
-    worker?.terminate();
-  } catch {
-    // already dead — nothing to do
-  }
+  kill(worker);
   worker = null;
+  if (lib) {
+    // Take the port out of pdf.js's module-level slot so the thread object
+    // can go with everything hanging off it.
+    try {
+      lib.GlobalWorkerOptions.workerPort = null;
+    } catch {
+      // setter refuses nothing but a non-Worker; null is always accepted
+    }
+  }
   lib = null;
   if (fontsBaseline) {
     for (const face of document.fonts) {

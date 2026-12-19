@@ -217,6 +217,14 @@ pub fn run() {
         // Must be the first registered plugin (V1.5 §16): a second launch
         // activates the existing window instead of spawning a new instance.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // A hidden (test) launch must not surface either: the e2e
+            // update suite starts a second instance next to a hidden one,
+            // and this callback used to show + focus the hidden window on
+            // the owner's desktop (spec-028 N5, caught by the foreground
+            // guard on 2026-12-19).
+            if std::env::var("AIV_HIDDEN").as_deref() == Ok("1") {
+                return;
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
@@ -246,6 +254,11 @@ pub fn run() {
                 // Test mode (testing.md §1): AIV_HIDDEN=1 keeps the window
                 // off the owner's desktop entirely — GUI tests must never
                 // steal focus or flash. Normal launches show as usual.
+                // (tauri.conf.json has "focus": false for the same reason:
+                // "focus on creation" made the INVISIBLE test window the
+                // foreground window half a second after launch; a normal
+                // launch still gets focus through show() below — spec-028
+                // N5, 2026-12-19.)
                 if std::env::var("AIV_HIDDEN").as_deref() != Ok("1") {
                     let _ = window.show();
                 }

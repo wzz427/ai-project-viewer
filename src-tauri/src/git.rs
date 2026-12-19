@@ -14,10 +14,12 @@
 //! wise against `..` escapes (§144 spirit): staged deletions have no file
 //! on disk to canonicalize, so the check happens on the path itself.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -291,6 +293,9 @@ fn diff_argv(root: &Path, pathspec: &str, staged: bool) -> Vec<String> {
 
 #[derive(Debug, Default, PartialEq)]
 struct ParsedStatus {
+    /// `# branch.oid <sha>` — the commit HEAD points at ("(initial)" before
+    /// the first commit). The commit list is a pure function of this.
+    oid: Option<String>,
     branch: Option<String>,
     upstream: Option<String>,
     ahead: Option<u32>,
@@ -311,7 +316,9 @@ struct RawEntry {
 fn parse_status_output(out: &str) -> ParsedStatus {
     let mut p = ParsedStatus::default();
     for line in out.lines() {
-        if let Some(rest) = line.strip_prefix("# branch.head ") {
+        if let Some(rest) = line.strip_prefix("# branch.oid ") {
+            p.oid = Some(rest.to_string());
+        } else if let Some(rest) = line.strip_prefix("# branch.head ") {
             p.branch = Some(rest.to_string());
         } else if let Some(rest) = line.strip_prefix("# branch.upstream ") {
             p.upstream = Some(rest.to_string());
@@ -612,41 +619,223 @@ fn parse_log(out: &str) -> Vec<GitCommit> {
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// Snapshot memos (spec-028 N4 observation, 2026-12-19). One snapshot used to
+// be three git.exe: root detection, status, commit list. A file storm makes
+// the watcher lane snapshot once a second per project, and two of the three
+// never depend on the worktree:
+//
+// * git root — git finds it by walking up from the project folder to the
+//   nearest `.git`. The same walk costs no process; while it still lands on
+//   the root git told us, that answer is reused. Anything else (`.git`
+//   deleted, `git init` in or above the project, a nested repo created)
+//   misses the memo and git is asked again. A folder git called "no
+//   repository" is remembered the same way (the walk finds no `.git`).
+// * commit list — the 20 commits reachable from one HEAD through one
+//   pathspec do not change; it is re-read only when status reports another
+//   HEAD. (A shallow clone deepened with HEAD unchanged, or `git replace`,
+//   is not noticed until the next HEAD move or restart — accepted.)
+//
+// So a snapshot during a storm is ONE process (`git status`). Process-wide
+// state: blocking-pool threads snapshot different projects concurrently.
+// Bounded (64 roots / 16 lists, a few KB).
+
+// Under test the caps are raised: the unit tests run in parallel in one
+// process and share these tables, a production-sized cap would have them
+// evict each other's entries between an insert and its assertion.
+const ROOT_MEMO_MAX: usize = if cfg!(test) { 4096 } else { 64 };
+const COMMIT_MEMO_MAX: usize = if cfg!(test) { 4096 } else { 16 };
+
+enum RootMemo {
+    Repo(PathBuf),
+    NonGit,
+}
+
+struct RootMemoCell {
+    memo: RootMemo,
+    seq: u64,
+    /// times git was asked for this folder's root (test introspection).
+    asks: u32,
+}
+
+#[cfg(test)]
+fn memo_git_asks(project: &Path) -> Option<u32> {
+    let canon = dunce::canonicalize(project).ok()?;
+    with_root_memos(|m| m.get(&canon).map(|c| c.asks))
+}
+
+#[cfg(test)]
+fn memo_commit_hits(key: &str) -> Option<u32> {
+    COMMIT_MEMOS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|m| m.key == key)
+        .map(|m| m.hits)
+}
+
+static ROOT_MEMOS: Mutex<Option<HashMap<PathBuf, RootMemoCell>>> = Mutex::new(None);
+static ROOT_MEMO_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn with_root_memos<R>(f: impl FnOnce(&mut HashMap<PathBuf, RootMemoCell>) -> R) -> R {
+    let mut guard = ROOT_MEMOS.lock().unwrap_or_else(|e| e.into_inner());
+    f(guard.get_or_insert_with(HashMap::new))
+}
+
+fn remember_git_root(project: &Path, memo: RootMemo) {
+    with_root_memos(|m| {
+        if m.len() >= ROOT_MEMO_MAX && !m.contains_key(project) {
+            if let Some(oldest) = m.iter().min_by_key(|(_, c)| c.seq).map(|(k, _)| k.clone()) {
+                m.remove(&oldest);
+            }
+        }
+        let seq = ROOT_MEMO_SEQ.fetch_add(1, Ordering::Relaxed);
+        let asks = m.get(project).map_or(0, |c| c.asks) + 1;
+        m.insert(project.to_path_buf(), RootMemoCell { memo, seq, asks });
+    })
+}
+
+fn forget_git_root(project: &Path) {
+    with_root_memos(|m| {
+        m.remove(project);
+    });
+}
+
+/// The folder git's discovery would stop at: the project folder or its
+/// nearest ancestor that holds a `.git` entry (directory, or the `gitdir:`
+/// file of a worktree / submodule). None when there is none.
+fn nearest_git_entry(project: &Path) -> Option<PathBuf> {
+    let mut dir = project.to_path_buf();
+    loop {
+        if std::fs::symlink_metadata(dir.join(".git")).is_ok() {
+            return Some(dir);
+        }
+        if !dir.pop() {
+            return None;
+        }
+    }
+}
+
+fn same_dir_ci(a: &Path, b: &Path) -> bool {
+    matches!(strip_prefix_ci(a, b), Some(rest) if rest.as_os_str().is_empty())
+}
+
+/// §55 detection with the memo in front. Second element: the root came from
+/// the memo (a later "not a git repository" from status must then re-ask
+/// instead of being believed).
+fn detect_git_root(project: &Path) -> Result<(PathBuf, bool), SnapErr> {
+    let walk = nearest_git_entry(project);
+    let recalled = with_root_memos(|m| match m.get(project) {
+        Some(RootMemoCell { memo: RootMemo::Repo(root), .. }) => walk
+            .as_ref()
+            .filter(|c| same_dir_ci(c, root))
+            .map(|_| Ok((root.clone(), true))),
+        Some(RootMemoCell { memo: RootMemo::NonGit, .. }) => {
+            walk.is_none().then_some(Err(SnapErr::NonGit))
+        }
+        _ => None,
+    });
+    if let Some(r) = recalled {
+        return r;
+    }
+    let root_out = match run_git(&with_args(&git_base_args(project), &["rev-parse", "--show-toplevel"]))
+    {
+        Ok(out) => out,
+        Err(e) => {
+            let mapped = map_run_err(e, "detect git root");
+            if matches!(mapped, SnapErr::NonGit) {
+                remember_git_root(project, RootMemo::NonGit);
+            }
+            return Err(mapped);
+        }
+    };
+    let git_root = PathBuf::from(root_out.trim());
+    remember_git_root(project, RootMemo::Repo(git_root.clone()));
+    Ok((git_root, false))
+}
+
+struct CommitMemo {
+    key: String,
+    commits: Vec<GitCommit>,
+    hits: u32,
+}
+
+static COMMIT_MEMOS: Mutex<Vec<CommitMemo>> = Mutex::new(Vec::new());
+
+fn commits_key(git_root: &Path, scope: &str, oid: &str) -> String {
+    format!("{}\u{1e}{}\u{1e}{}", git_root.to_string_lossy(), scope, oid)
+}
+
+fn read_commits(git_root: &Path, scope: &str) -> Result<Vec<GitCommit>, SnapErr> {
+    // §54/§64: 20 most recent commits; subdirectory scope limits to commits
+    // touching the scope (pathspec is git-root-relative, matching §65).
+    let mut log_args = with_args(
+        &git_base_args(git_root),
+        &["log", "-n", "20", "--pretty=format:%h%x1f%an%x1f%ct%x1f%s"],
+    );
+    if !scope.is_empty() {
+        log_args.push("--".into());
+        log_args.push(scope.to_string());
+    }
+    match run_git(&log_args) {
+        Ok(out) => Ok(parse_log(&out)),
+        Err(e) if e.message.contains("does not have any commits") => Ok(Vec::new()),
+        Err(e) => Err(map_run_err(e, "git log")),
+    }
+}
+
+fn commits_for(git_root: &Path, scope: &str, oid: Option<&str>) -> Result<Vec<GitCommit>, SnapErr> {
+    // No oid in the status output (never seen from git >= 2.11): nothing to
+    // key a memo on, so always read.
+    let Some(oid) = oid else {
+        return read_commits(git_root, scope);
+    };
+    let key = commits_key(git_root, scope, oid);
+    {
+        let mut memos = COMMIT_MEMOS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(m) = memos.iter_mut().find(|m| m.key == key) {
+            m.hits += 1;
+            return Ok(m.commits.clone());
+        }
+    }
+    let commits = read_commits(git_root, scope)?;
+    let mut memos = COMMIT_MEMOS.lock().unwrap_or_else(|e| e.into_inner());
+    if memos.len() >= COMMIT_MEMO_MAX {
+        memos.remove(0);
+    }
+    memos.push(CommitMemo { key, commits: commits.clone(), hits: 0 });
+    Ok(commits)
+}
+
 fn snapshot_inner(project: &Path) -> Result<GitSnapshot, SnapErr> {
     let project = dunce::canonicalize(project)
         .map_err(|e| SnapErr::Error(format!("Project folder is not accessible: {e}")))?;
 
-    // §55 detection: project root → git root.
-    let root_out = run_git(
-        &with_args(&git_base_args(&project), &["rev-parse", "--show-toplevel"]),
-    )
-    .map_err(|e| map_run_err(e, "detect git root"))?;
-    let git_root = PathBuf::from(root_out.trim());
-    let scope = scope_of(&project, &git_root).map_err(SnapErr::Error)?;
+    let (git_root, recalled) = detect_git_root(&project)?;
+    match snapshot_at_root(&project, &git_root) {
+        // The memoised root stopped being a repository while the walk-up
+        // still sees its `.git` entry (corrupt / half deleted): ask git
+        // again instead of reporting "no repository" off a stale root.
+        Err(SnapErr::NonGit) if recalled => {
+            forget_git_root(&project);
+            let (git_root, _) = detect_git_root(&project)?;
+            snapshot_at_root(&project, &git_root)
+        }
+        other => other,
+    }
+}
+
+fn snapshot_at_root(project: &Path, git_root: &Path) -> Result<GitSnapshot, SnapErr> {
+    let scope = scope_of(project, git_root).map_err(SnapErr::Error)?;
 
     let status_out = run_git(&with_args(
-        &git_base_args(&git_root),
+        &git_base_args(git_root),
         &["status", "--porcelain=v2", "--branch"],
     ))
     .map_err(|e| map_run_err(e, "git status"))?;
     let parsed = parse_status_output(&status_out);
     let (changes, staged, unique_count) = scoped_groups(&parsed.entries, &scope);
-
-    // §54/§64: 20 most recent commits; subdirectory scope limits to commits
-    // touching the scope (pathspec is git-root-relative, matching §65).
-    let mut log_args = with_args(
-        &git_base_args(&git_root),
-        &["log", "-n", "20", "--pretty=format:%h%x1f%an%x1f%ct%x1f%s"],
-    );
-    if !scope.is_empty() {
-        log_args.push("--".into());
-        log_args.push(scope.clone());
-    }
-    let commits = match run_git(&log_args) {
-        Ok(out) => parse_log(&out),
-        Err(e) if e.message.contains("does not have any commits") => Vec::new(),
-        Err(e) => return Err(map_run_err(e, "git log")),
-    };
+    let commits = commits_for(git_root, &scope, parsed.oid.as_deref())?;
 
     Ok(GitSnapshot {
         status: "ok",
@@ -1422,6 +1611,130 @@ mod tests {
         let snap = snapshot(repo);
         assert_eq!(snap.branch.as_deref(), Some("(detached)"));
         assert_eq!(snap.upstream, None);
+    }
+
+    // ---- snapshot memos (spec-028 N4 observation) ----
+
+    /// The commit memo is keyed by the root exactly as git prints it.
+    fn root_as_git_reports(repo: &Path) -> PathBuf {
+        PathBuf::from(
+            run_git(&with_args(&git_base_args(repo), &["rev-parse", "--show-toplevel"]))
+                .unwrap()
+                .trim(),
+        )
+    }
+
+    #[test]
+    fn memo_root_and_commits_survive_unchanged_snapshots() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path();
+        init_repo(repo);
+        write_file(repo, "a.txt", "1\n");
+        commit_all(repo, "c1");
+        let canon = dunce::canonicalize(repo).unwrap();
+
+        let s1 = snapshot(repo);
+        assert_eq!(s1.status, "ok");
+        assert_eq!(s1.commits.len(), 1);
+        assert_eq!(memo_git_asks(&canon), Some(1));
+        let oid = run_git(&with_args(&git_base_args(repo), &["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_string();
+        let key = commits_key(&root_as_git_reports(repo), "", &oid);
+        assert_eq!(memo_commit_hits(&key), Some(0));
+
+        // uncommitted edit: status changes, HEAD does not — root and list
+        // come from the memo, nothing but status is asked
+        write_file(repo, "a.txt", "2\n");
+        let s2 = snapshot(repo);
+        assert_eq!(s2.changes.len(), 1);
+        assert_eq!(memo_git_asks(&canon), Some(1));
+        assert_eq!(memo_commit_hits(&key), Some(1));
+        assert_eq!(s2.commits.len(), 1);
+
+        // a new commit moves HEAD: the list is read again under the new key
+        commit_all(repo, "c2");
+        let s3 = snapshot(repo);
+        assert_eq!(s3.commits.len(), 2);
+        assert_eq!(s3.commits[0].subject, "c2");
+        assert_eq!(memo_git_asks(&canon), Some(1));
+        assert_eq!(memo_commit_hits(&key), Some(1), "old HEAD's list is untouched");
+    }
+
+    #[test]
+    fn memo_root_follows_git_init_and_removal() {
+        let tmp = TempDir::new().unwrap();
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir_all(&plain).unwrap();
+        let canon = dunce::canonicalize(&plain).unwrap();
+
+        assert_eq!(snapshot(&plain).status, "nonGit");
+        assert_eq!(snapshot(&plain).status, "nonGit");
+        assert_eq!(memo_git_asks(&canon), Some(1), "second answer came from the walk-up");
+
+        init_repo(&plain);
+        write_file(&plain, "f.txt", "1\n");
+        commit_all(&plain, "c1");
+        let s = snapshot(&plain);
+        assert_eq!(s.status, "ok", "a repo created after the first look is seen");
+        assert_eq!(s.commits.len(), 1);
+        assert_eq!(memo_git_asks(&canon), Some(2));
+
+        std::fs::remove_dir_all(plain.join(".git")).unwrap();
+        assert_eq!(snapshot(&plain).status, "nonGit", "a repo removed is seen");
+        assert_eq!(memo_git_asks(&canon), Some(3));
+    }
+
+    #[test]
+    fn memo_root_sees_a_nested_repo() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path();
+        init_repo(repo);
+        write_file(repo, "sub/x.txt", "1\n");
+        commit_all(repo, "c1");
+        let sub = repo.join("sub");
+        let s1 = snapshot(&sub);
+        assert_eq!(s1.status, "ok");
+        assert_eq!(s1.scope_rel.as_deref(), Some("sub"));
+
+        init_repo(&sub);
+        write_file(&sub, "y.txt", "1\n");
+        commit_all(&sub, "inner");
+        let s2 = snapshot(&sub);
+        assert_eq!(s2.status, "ok");
+        assert_eq!(s2.scope_rel.as_deref(), Some(""), "project is now its own root");
+        assert_eq!(s2.commits.len(), 1);
+        assert_eq!(s2.commits[0].subject, "inner");
+    }
+
+    #[test]
+    fn memo_commits_are_per_scope() {
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path();
+        init_repo(repo);
+        write_file(repo, "sub/a.txt", "1\n");
+        commit_all(repo, "in sub");
+        write_file(repo, "top.txt", "1\n");
+        commit_all(repo, "top only");
+        let sub = repo.join("sub");
+        let s_root = snapshot(repo);
+        let s_sub = snapshot(&sub);
+        assert_eq!(s_root.commits.len(), 2);
+        assert_eq!(s_sub.commits.len(), 1, "scope hides the commit that did not touch it");
+        assert_eq!(s_sub.commits[0].subject, "in sub");
+        // same HEAD, two scopes: two memo entries, both hit on a re-read
+        let oid = run_git(&with_args(&git_base_args(repo), &["rev-parse", "HEAD"]))
+            .unwrap()
+            .trim()
+            .to_string();
+        let root = root_as_git_reports(repo);
+        assert_eq!(memo_commit_hits(&commits_key(&root, "", &oid)), Some(0));
+        assert_eq!(memo_commit_hits(&commits_key(&root, "sub", &oid)), Some(0));
+        assert_eq!(snapshot(repo).commits.len(), 2);
+        assert_eq!(snapshot(&sub).commits.len(), 1);
+        assert_eq!(memo_commit_hits(&commits_key(&root, "", &oid)), Some(1));
+        assert_eq!(memo_commit_hits(&commits_key(&root, "sub", &oid)), Some(1));
     }
 
     #[test]
