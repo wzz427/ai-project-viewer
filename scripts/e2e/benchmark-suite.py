@@ -324,7 +324,9 @@ def launch_bench(project, state, cdp=None, keep_state=False):
     if cdp:
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = \
             f"--remote-debugging-port={cdp}"
-    return subprocess.Popen([EXE], env=env)
+    proc = subprocess.Popen([EXE], env=env)
+    aivlaunch.watch_foreground(proc)   # spec-028 N5: never the foreground window
+    return proc
 
 
 def park(proc, timeout_s=12):
@@ -522,14 +524,18 @@ def tier_a():
             aivlaunch.kill_tree(proc)
             time.sleep(1.0)
     rec("A", "window_created_ms", win_ms)
-    rec("A", "frontend_ready_ms", rdy_ms)
+    rec("A", "frontend_ready_ms", rdy_ms)          # recorded only, see below
     rec("A", "frontend_ready_since_spawn_ms", rdy_spawn_ms)
-    check("A", "cold_start_le_2s", 0 < rdy_ms[0] <= 2000,
-          f"frontend-ready {rdy_ms[0]}ms, window-created {win_ms[0]}ms "
-          "(#164; 口径:CDP 前端就绪,零打扰下不可复刻可见窗口径)")
+    # Only the since-spawn number is a gate. The older one starts before this
+    # script's pre-launch work (binary scan, fresh-build walk, PowerShell stray
+    # sweep); on a busy desktop that work cost 1.75 s and turned a 500 ms
+    # startup into a red 2252 ms (2026-12-20; lesson L69: a script's own
+    # preparation never belongs inside a timed interval).
     check("A", "cold_start_le_2s_since_spawn", 0 < rdy_spawn_ms[0] <= 2000,
-          f"frontend-ready {rdy_spawn_ms[0]}ms counted from process start "
-          "(the number above also contains this script's pre-launch work)")
+          f"frontend-ready {rdy_spawn_ms[0]}ms counted from process start, "
+          f"window-created {win_ms[0]}ms (#164; 口径:CDP 前端就绪,零打扰下不可复刻可见窗口径; "
+          f"the older number, {rdy_ms[0]}ms, also contains this script's "
+          f"pre-launch work and is recorded only)")
     ram = RESULTS["A.idle_ram_private_mb"]
     check("A", "ram_target_150_reported", True,
           f"private {ram}MB vs #163 target 150MB — target 非 gate,判读见报告")
@@ -911,12 +917,16 @@ def tier_e():
             check("E", "native_responsive", len(unresp) <= 2,
                   f"{len(unresp)} unresponsive samples (freeze-guard bar)")
             # one git snapshot per second at most while writes keep coming
-            # (gitStore refreshGitThrottled), three git.exe per snapshot:
-            # 60 s + settle -> 210 is the ceiling, with slack.
-            check("E", "git_processes_bounded", len(git_exact) <= 210,
+            # (gitStore refreshGitThrottled), and since 2026-12-19 (spec-028
+            # N4 follow-up) ONE git.exe per snapshot while HEAD stands still:
+            # root detection is recalled from a process-free walk-up and the
+            # commit list from a memo keyed on HEAD. 60 s + settle -> 110 is
+            # the ceiling, with slack. (Was three per snapshot: 180 measured,
+            # ceiling 210.)
+            check("E", "git_processes_bounded", len(git_exact) <= 110,
                   f"{len(git_exact)} git.exe in 60s for {i} writes, counted exactly "
-                  f"({len(git_pids)} seen by the old once-per-write glance); ceiling 210 = "
-                  f"one snapshot per second x three git.exe (§170: 不产生大量 Git Processes)")
+                  f"({len(git_pids)} seen by the old once-per-write glance); ceiling 110 = "
+                  f"one snapshot per second x one git.exe (§170: 不产生大量 Git Processes)")
             time.sleep(8)  # refreshGitNow settle after last write
             b1 = badge_int(page, timeout_s=20)
             rec("E", "badge_after", b1)
@@ -1118,33 +1128,63 @@ def main():
     aivlaunch._assert_dev_binary(EXE)
     print(f"binary OK: {version} dev ({len(blob)//1024//1024}MB)")
     t0 = time.time()
-    for t in args.tiers.split(","):
-        t = t.strip().upper()
-        if t == "A":
-            tier_a()
-        elif t == "B":
-            tier_b()
-        elif t == "C":
-            tier_c()
-        elif t == "D":
-            tier_d()
-        elif t == "E":
-            tier_e()
-        elif t == "F":
-            tier_f()
-        elif t == "G":
-            tier_g()
-        elif t == "H":
-            tier_h()
-        elif t == "I":
-            tier_i()
-        else:
-            print(f"unknown tier {t}")
+    try:
+        for t in args.tiers.split(","):
+            t = t.strip().upper()
+            if t == "A":
+                tier_a()
+            elif t == "B":
+                tier_b()
+            elif t == "C":
+                tier_c()
+            elif t == "D":
+                tier_d()
+            elif t == "E":
+                tier_e()
+            elif t == "F":
+                tier_f()
+            elif t == "G":
+                tier_g()
+            elif t == "H":
+                tier_h()
+            elif t == "I":
+                tier_i()
+            else:
+                print(f"unknown tier {t}")
+            dump()
+            print(f"-- tier {t} done ({time.time() - t0:.0f}s elapsed)")
+        print("\n==== GATES ====")
+        print("ALL PASS" if not GATES else f"FAILED: {GATES}")
         dump()
-        print(f"-- tier {t} done ({time.time() - t0:.0f}s elapsed)")
-    print("\n==== GATES ====")
-    print("ALL PASS" if not GATES else f"FAILED: {GATES}")
-    dump()
+    finally:
+        clean_bench_fixtures()
+
+
+def clean_bench_fixtures():
+    """Fixtures and per-tier state files are rebuilt by every run, so they
+    are garbage the moment the run ends. They used to stay, and
+    %TEMP%\\aiv-bench grew to 105,441 files (owner 2026-12-19: 没用的全部都删
+    掉). results.json stays: tiers append to it across runs. AIV_BENCH_KEEP=1
+    keeps everything (debugging a fixture)."""
+    if os.environ.get("AIV_BENCH_KEEP"):
+        return
+    import stat
+
+    def writable_retry(func, path, _exc):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    for name in os.listdir(BENCH):
+        if name == "results.json":
+            continue
+        path = os.path.join(BENCH, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path, onexc=writable_retry)
+            else:
+                writable_retry(os.remove, path, None)
+        except OSError as e:
+            print(f"(bench cleanup skipped {name}: {e})")
 
 
 if __name__ == "__main__":

@@ -87,6 +87,7 @@ with open(STATE, "w", encoding="utf-8") as f:
 # AIV_TEST_PROJECT auto-add dedupes by rootPath, so PROJECT just activates.
 proc = aivlaunch.launch(os.path.abspath(EXE), PROJECT, STATE, CDP,
                         keep_state=True)
+aivlaunch.sweep_temp()   # this suite's (and its sub-suites') %TEMP% leftovers go at exit
 _hwnd = aivlaunch.window_of(proc.pid)
 if _hwnd:
     aivlaunch.park_offscreen(_hwnd)
@@ -3456,6 +3457,14 @@ spec025_tabs.run(check)
 # older build must restore as the info card (D4). Own instance — it needs
 # tabs already persisted at boot; `check` is shared, counts merge.
 spec027_lnk.run(check)
+
+# --- spec-028 N5 (2026-12-19): no instance this run launched was ever the
+# foreground window. aivlaunch.watch_foreground samples the first seconds of
+# every launch; the list is module-global, so this covers the instances
+# spec025 / spec027 started too. (Found by the idle-CPU watcher's foreground
+# log: every test launch of 2026-12-19 took the foreground for its lifetime.)
+check("test_instances_never_foreground", not aivlaunch.foreground_violations(),
+      "; ".join(aivlaunch.foreground_violations()))
 
 print(json.dumps(results, indent=1, ensure_ascii=False))
 print("VERDICT:", "PASS" if not FAIL else f"FAIL ({len(FAIL)}): {FAIL}")

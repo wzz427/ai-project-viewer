@@ -83,6 +83,7 @@ with open(STATE, "w", encoding="utf-8") as f:
 stage(SAME, "[0.0.1 | boot] same content")
 
 proc = aivlaunch.launch(APP_EXE, PROJECT, STATE, CDP, keep_state=True)
+aivlaunch.sweep_temp()   # this suite's %TEMP% leftovers go at exit
 _hwnd = aivlaunch.window_of(proc.pid)
 if _hwnd:
     aivlaunch.park_offscreen(_hwnd)

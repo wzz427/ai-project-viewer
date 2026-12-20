@@ -30,6 +30,9 @@ DEBUG = os.path.expandvars(r"%TEMP%\aiv-p4-debug.log")
 
 PASS, FAIL = [], []
 CONSOLE = []
+# Renderer private bytes the last three of six scanned-PDF close cycles may
+# differ by (see pdf_close_release_scan_bounded).
+SCAN_TOLERANCE_MB = float(os.environ.get("AIV_SCAN_TOLERANCE_MB", "40"))
 
 
 def check(name, cond, detail=""):
@@ -42,6 +45,9 @@ def kill_all():
     # only — the experience client shares the exe name and must never be
     # matched. The old webview-by-commandline sweep is gone with it.
     aivlaunch.kill_strays()
+
+
+aivlaunch.sweep_temp()   # this suite's %TEMP% leftovers go at exit
 
 
 def launch():
@@ -65,6 +71,47 @@ def tree_click(pg, name):
 
 def canvases(pg):
     return pg.locator(".pdf-viewer canvas").count()
+
+
+def detached_pdf_roots(pg):
+    """Live-but-detached PDF viewer DOM, counted after an explicit GC.
+    Runtime.queryObjects lists exactly the objects a GC kept (it collects
+    first), so a root still listed here is RETAINED, not merely uncollected.
+    The compiled Svelte template keeps one `.pdf-viewer` / `.page-slot` of
+    its own (it lives in a <template>, never attached): that one is
+    expected. Before the 2026-12-19 fix the last closed PDF tab's whole
+    viewer — 100 page slots — stayed reachable through pdf.js's module-level
+    worker slot (heap-snapshot retainer chain, spec-028 N4)."""
+    cdp = pg.context.new_cdp_session(pg)
+    try:
+        cdp.send("HeapProfiler.collectGarbage")
+        time.sleep(0.3)
+        proto = cdp.send("Runtime.evaluate", {"expression": "HTMLDivElement.prototype"})
+        objs = cdp.send("Runtime.queryObjects", {"prototypeObjectId": proto["result"]["objectId"]})
+        res = cdp.send("Runtime.callFunctionOn", {
+            "objectId": objs["objects"]["objectId"],
+            "functionDeclaration": """function() {
+                let roots = 0, slots = 0;
+                for (const e of Array.from(this)) {
+                    if (e.isConnected) continue;
+                    if (e.classList.contains('pdf-viewer') ||
+                        (e.classList.contains('viewer-body') && e.hasAttribute('aria-label'))) roots++;
+                    if (e.classList.contains('page-slot')) slots++;
+                }
+                return { roots, slots }; }""",
+            "returnByValue": True})
+        # the handles themselves pin what they list — let go before returning
+        for oid in (objs["objects"]["objectId"], proto["result"]["objectId"]):
+            try:
+                cdp.send("Runtime.releaseObject", {"objectId": oid})
+            except Exception:
+                pass
+        return res["result"].get("value", {})
+    finally:
+        try:
+            cdp.detach()
+        except Exception:
+            pass
 
 
 def release_cycles(pw):
@@ -98,23 +145,39 @@ def release_cycles(pw):
         pg.wait_for_timeout(300)
 
         def renderer_private_mb():
+            """The page's renderer = the LARGEST renderer process of the
+            tree (a WebView2 tree can hold more than one process flagged
+            renderer; picking the first made readings jump between two
+            processes on 2026-12-19)."""
+            best = 0.0
             try:
                 for p in psutil.Process(proc.pid).children(recursive=True):
                     try:
                         if p.name().lower() == "msedgewebview2.exe" and any(
                                 a.startswith("--type=renderer") for a in p.cmdline()):
-                            return p.memory_full_info().private / 1e6
+                            best = max(best, p.memory_full_info().private / 1e6)
                     except (psutil.NoSuchProcess, psutil.AccessDenied):
                         continue
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 pass
-            return 0.0
+            return best
+
+        # Read LIVE memory only: without this the reading is "whatever the
+        # collector has not got to yet", and four identical cycles read
+        # 199 / 211 / 75 / 74 MB (2026-12-19).
+        cdp = pg.context.new_cdp_session(pg)
+
+        def live_private_mb():
+            cdp.send("HeapProfiler.collectGarbage")
+            pg.wait_for_timeout(1500)
+            return renderer_private_mb()
 
         pg.wait_for_timeout(1500)
         fonts_base = pg.evaluate("() => document.fonts.size")
-        after = []
-        for _ in range(4):
-            tree_click(pg, "sample-100p-text.pdf")
+        base_mb = live_private_mb()
+
+        def cycle(pdf):
+            tree_click(pg, pdf)
             pg.wait_for_selector(".pdf-viewer canvas", timeout=30000)
             pg.wait_for_timeout(1500)
             for _ in range(5):
@@ -123,14 +186,25 @@ def release_cycles(pw):
                     " if (s) s.scrollTop = s.scrollHeight; }")
                 pg.wait_for_timeout(300)
             pg.wait_for_timeout(1000)
-            pg.locator(".file-tab", has_text="sample-100p-text.pdf").first.click(button="right")
+            pg.locator(".file-tab", has_text=pdf).first.click(button="right")
             pg.locator(".menu button", has_text="Close Tab").first.click()
             pg.wait_for_selector(".pdf-viewer", state="detached", timeout=10000)
             pg.wait_for_timeout(8000)
-            after.append(renderer_private_mb())
+            return live_private_mb()
+
+        after = [cycle("sample-100p-text.pdf") for _ in range(4)]
         fonts_after = pg.evaluate("() => document.fonts.size")
+        # scanned pages carry the decoded images — the heavy part. Six
+        # cycles: the first few still fill two caches that are NOT ours (the
+        # browser keeps response bodies for the debugger attached to the
+        # page — up to ten file-sized blocks — and its own purgeable
+        # raster-image cache), so "back to the level before" is not the
+        # invariant; "stops growing" is.
+        text_after = after[-1]
+        scan_after = [cycle("sample-100p-scan.pdf") for _ in range(6)]
+        leaked = detached_pdf_roots(pg)
         browser.close()
-        return after, fonts_base, fonts_after
+        return after, fonts_base, fonts_after, text_after, scan_after, leaked, base_mb
     finally:
         aivlaunch.kill_tree(proc)
 
@@ -433,13 +507,31 @@ def main():
 
         # spec-028 N4 (release over repeated open/close) runs on its own
         # instance — see release_cycles.
-        after, fonts_base, fonts_after = release_cycles(pw)
-        drift = after[-1] - after[0]
-        check("pdf_close_release_footprint_flat", abs(drift) < 40,
-              f"renderer private 8 s after close, cycles 1..4: {[round(a) for a in after]} MB; "
-              f"drift {drift:+.1f} (before the fix: about +22 per cycle)")
+        (after, fonts_base, fonts_after, text_after, scan_after, leaked, base_mb) = release_cycles(pw)
+        # cycles 2..4 must neither creep (one leaked canvas per cycle read
+        # +22 MB before the 0.8.44 fix) nor swing: cycle 1 is excluded, it
+        # carries the one-time engine load.
+        span = max(after[1:]) - min(after[1:])
+        creep = after[3] - after[1]
+        check("pdf_close_release_footprint_flat", span < 40 and creep < 25,
+              f"renderer private after an explicit GC, 8 s after each close; "
+              f"before any cycle {round(base_mb)} MB, cycles 1..4: {[round(a) for a in after]} MB; "
+              f"cycles 2-4 span {span:+.1f} (< 40), creep c4-c2 {creep:+.1f} (< 25) "
+              "(before the fix: about +22 per cycle)")
         check("pdf_close_release_drops_pdf_fonts", fonts_after <= fonts_base,
               f"document.fonts {fonts_base} -> {fonts_after}")
+        check("pdf_close_release_dom_roots", leaked.get("slots", 99) <= 1,
+              f"detached PDF viewer DOM kept alive after close + GC: {leaked} "
+              "(1 page slot = the compiled template; before the fix: 101)")
+        scan_drift = max(scan_after[3:]) - min(scan_after[3:])
+        check("pdf_close_release_scan_bounded", abs(scan_drift) < SCAN_TOLERANCE_MB,
+              f"renderer private 8 s after closing the scanned PDF, 6 cycles: "
+              f"{[round(a) for a in scan_after]} MB (text cycles ended at {round(text_after)}); "
+              f"cycles 4-6 drift {scan_drift:+.0f}, allowed < {SCAN_TOLERANCE_MB}")
+        # spec-028 N5: no instance this run launched was ever the foreground
+        # window (aivlaunch.watch_foreground records every launch).
+        check("test_instances_never_foreground", not aivlaunch.foreground_violations(),
+              "; ".join(aivlaunch.foreground_violations()))
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

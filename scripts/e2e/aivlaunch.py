@@ -113,10 +113,111 @@ def main_window_of(pid, timeout_s=15):
 def park_offscreen(hwnd):
     """AIV_HIDDEN already keeps the window hidden; this belt-and-suspenders
     move keeps any straggler paint off the owner's monitors without
-    activating it."""
+    activating it. WS_EX_NOACTIVATE goes on first (2026-12-19): the window
+    is created with the default "focus on creation", and that alone made an
+    INVISIBLE test window the foreground window half a second after launch
+    — the owner's editor lost focus until the instance exited (watcher log,
+    spec-028 N5). A no-activate window cannot be brought forward by a
+    focus call into its webview."""
+    _USER32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+    _USER32.GetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int]
+    _USER32.SetWindowLongPtrW.restype = ctypes.c_ssize_t
+    _USER32.SetWindowLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    WS_EX_NOACTIVATE = 0x08000000
+    style = _USER32.GetWindowLongPtrW(hwnd, -20)  # GWL_EXSTYLE
+    if not style & WS_EX_NOACTIVATE:
+        _USER32.SetWindowLongPtrW(hwnd, -20, style | WS_EX_NOACTIVATE)
     _USER32.SetWindowPos(hwnd, 0, -2500, -100, 0, 0,
-                         0x0001 | 0x0010 | 0x0004)  # NOSIZE|NOZORDER|NOACTIVATE
+                         0x0001 | 0x0010 | 0x0004 | 0x0020)  # NOSIZE|NOZORDER|NOACTIVATE|FRAMECHANGED
     _USER32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
+
+
+# --- foreground guard (2026-12-19, spec-028 N5) ----------------------------
+# A test instance must never be the foreground window. `watch_foreground`
+# samples GetForegroundWindow for the first seconds of an instance's life
+# (that is when creation-time focusing fires) and records the offender;
+# suites assert `foreground_violations() == []` so a regression in the
+# launcher or the app's window setup turns a routine run red instead of
+# silently stealing the owner's keyboard focus.
+
+_FOREGROUND_VIOLATIONS = []
+_USER32.GetForegroundWindow.restype = wt.HWND
+
+
+def _fg_pid():
+    hwnd = _USER32.GetForegroundWindow()
+    if not hwnd:
+        return 0
+    owner = wt.DWORD()
+    _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+    return owner.value
+
+
+def watch_foreground(proc, seconds=6.0):
+    import threading
+
+    def run():
+        end = time.time() + seconds
+        while time.time() < end and proc.poll() is None:
+            if _fg_pid() == proc.pid:
+                _FOREGROUND_VIOLATIONS.append(
+                    f"{time.strftime('%H:%M:%S')} test pid {proc.pid} was the foreground window")
+                print("  [FOREGROUND STOLEN] test instance became the foreground window",
+                      flush=True)
+                return
+            time.sleep(0.05)
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def foreground_violations():
+    return list(_FOREGROUND_VIOLATIONS)
+
+
+# --- temp-file sweep (2026-12-19, owner: 没用的全部都删掉) -------------------
+# Every suite rebuilds what it needs at start, so the state files, fixture
+# folders and logs it leaves in %TEMP% are garbage the moment it exits.
+# They used to stay (36 items on 2026-12-18, 33 more by the next evening).
+# `sweep_temp()` registers an atexit hook that deletes %TEMP%\aiv-*; suites
+# run one at a time (testing.md §2), so by the time one exits nothing with
+# the prefix is in use. The benchmark folder is excluded: its tiers run as
+# separate processes and append to a results file in there (it cleans its
+# own fixtures, see benchmark-suite.clean_bench_fixtures). Nothing outside
+# %TEMP%, nothing without the prefix.
+
+TEMP_PREFIX = "aiv-"
+TEMP_KEEP = ("aiv-bench",)
+
+
+def sweep_temp(prefix=TEMP_PREFIX, keep=TEMP_KEEP):
+    import atexit
+    import shutil
+    import stat
+    import tempfile
+
+    def retry(func, path, _exc):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    def run():
+        tmp = os.environ.get("TEMP") or tempfile.gettempdir()
+        try:
+            names = os.listdir(tmp)
+        except OSError:
+            return
+        for name in names:
+            if not name.startswith(prefix) or name in keep:
+                continue
+            path = os.path.join(tmp, name)
+            try:
+                if os.path.isdir(path) and not os.path.islink(path):
+                    shutil.rmtree(path, onexc=retry)
+                else:
+                    retry(os.remove, path, None)
+            except OSError:
+                pass    # in use by something else: leave it
+
+    atexit.register(run)
 
 
 def _assert_dev_binary(exe):
@@ -179,6 +280,8 @@ def launch(exe, project, state, cdp, hidden=True, stdout=None,
                f"--remote-debugging-port={cdp}"}
     if hidden:
         env["AIV_HIDDEN"] = "1"
-    return subprocess.Popen(
+    proc = subprocess.Popen(
         [exe], env=env, stdout=stdout,
         stderr=subprocess.STDOUT if stdout else None)
+    watch_foreground(proc)
+    return proc
