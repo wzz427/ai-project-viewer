@@ -20,6 +20,7 @@
     acquireLib,
     releaseEngineIfIdle,
   } from "$lib/services/pdfEngine";
+  import { engineAssetUrls } from "$lib/services/pdfEngineAssets";
   import { registerFindFocus, unregisterFindFocus } from "./activeFind";
   import { t, tf } from "$lib/i18n/t.svelte";
 
@@ -64,11 +65,20 @@
   /** page number (1-based) -> canvas holder element. */
   const slots = new Map<number, HTMLDivElement>();
   const renderedPages = new Set<number>();
-  /** Canvas renders still in flight (spec-012 M7): keyed by page — a
-   * re-render of the same page (zoom churn) cancels the stale one instead
-   * of stacking a second canvas+textLayer job, and release/unmount cancel
-   * whatever is still pending. Bounded by the render window (±ADJACENT). */
-  const activeRenders = new Map<number, PdfRenderTask>();
+  /** One paint in flight: its render task (null until page.render starts),
+   *  the canvas it put into the slot, and the zoom it paints at. */
+  interface Paint {
+    task: PdfRenderTask | null;
+    canvas: HTMLCanvasElement | null;
+    scale: number;
+  }
+  /** page number -> THE paint that owns the page right now (spec-012 M7,
+   *  ownership made explicit in spec-029 D1). Registered before the paint's
+   *  first await, so of two triggers in the same frame only the first can
+   *  believe it owns the page; `activeRenders.get(p) === mine` is the whole
+   *  ownership test — false for a superseded paint, a released page and an
+   *  unmounted viewer alike. Bounded by the render window (±ADJACENT). */
+  const activeRenders = new Map<number, Paint>();
   let observer: IntersectionObserver | null = null;
   const ADJACENT = 2;
 
@@ -85,8 +95,14 @@
         const pdfjs = await acquireLib();
         lib = pdfjs;
         // getDocument transfers/detaches its input — hand it a copy so the
-        // cache copy stays reusable across tab switches.
-        const t = pdfjs.getDocument({ data: buf.slice(0) });
+        // cache copy stays reusable across tab switches. The decoder
+        // components + character tables are the app's own files; without
+        // their location every JBIG2 / JPEG2000 page paints blank, with a
+        // warning only (spec-029).
+        const t = pdfjs.getDocument({
+          data: buf.slice(0),
+          ...engineAssetUrls(document.baseURI),
+        });
         const d = await t.promise;
         if (cancelled) {
           void t.destroy();
@@ -141,11 +157,10 @@
       clearTimeout(anchorTimer);
       // Cancel canvas renders still pending before destroying the doc (M7).
       searchGen++;
-      for (const t of activeRenders.values()) t.cancel();
+      for (const paint of activeRenders.values()) paint.task?.cancel();
       activeRenders.clear();
-      // Pages on screen at this moment never pass through releasePage —
-      // free their bitmaps here, before the tree is torn down.
-      for (const host of slots.values()) dropCanvases(host);
+      // Canvases on screen at this moment are already zeroed: each slot's
+      // destroy ran first (see registerSlot).
       slots.clear();
       renderedPages.clear();
       persistState();
@@ -249,26 +264,47 @@
     }
     for (let p = first; p <= last; p++) {
       if (renderedScale.get(p) === scale) continue; // painted at current zoom
+      // Already painting at the current zoom (opening a PDF fires this
+      // three times within ~17 ms): a second paint would cancel the first,
+      // and until 0.8.46 the cancelled one's cleanup wiped the page.
+      if (activeRenders.get(p)?.scale === scale) continue;
       void renderPage(p);
     }
   }
 
+  // One paint of one page (spec-029 D1). A paint owns the page from its
+  // first line until it learns otherwise — after EVERY await it asks
+  // `current()`. When the answer is no (a newer paint took the page because
+  // the zoom changed, the page left the window, the viewer unmounted) it
+  // lets go of its OWN canvas and returns: nothing else. Before 0.8.46 the
+  // cancelled paint called releasePage in its catch — cancelling the newer
+  // paint and erasing its canvas — and since nothing fired again, the page
+  // stayed blank until the user scrolled (owner 2026-12-21: every PDF).
   async function renderPage(pageNo: number) {
     const d = doc;
     const host = slots.get(pageNo);
     if (!d || !host || !lib) return;
     const pdfjs = lib;
+    // A paint still in flight here belongs to another zoom (renderVisible
+    // skips same-zoom ones): cancel it instead of painting twice (M7). It
+    // frees its own canvas once its promise rejects.
+    activeRenders.get(pageNo)?.task?.cancel();
+    const mine: Paint = { task: null, canvas: null, scale };
+    activeRenders.set(pageNo, mine); // before any await — see activeRenders
     renderedPages.add(pageNo);
-    // A render still in flight for this page is stale the moment a new one
-    // is requested (zoom churn) — cancel it instead of painting twice (M7).
-    activeRenders.get(pageNo)?.cancel();
-    let renderTask: PdfRenderTask | null = null;
+    const current = () => doc === d && activeRenders.get(pageNo) === mine;
+    const letGo = () => {
+      // The backing store of a detached canvas stays allocated until a
+      // garbage collection nothing in an idle viewer triggers (spec-028
+      // N4): release it here, whoever owns the page now.
+      if (mine.canvas) {
+        mine.canvas.width = 0;
+        mine.canvas.height = 0;
+      }
+    };
     try {
       const page: PdfPage = await d.getPage(pageNo);
-      // Ownership re-check after every await: releases (window move, zoom
-      // reflow) delete the page from renderedPages — a render that
-      // outlived its own release must not re-attach a stale canvas.
-      if (doc !== d || !renderedPages.has(pageNo)) return;
+      if (!current()) return;
       const vp = page.getViewport({ scale });
       // Hi-DPI: canvas backing store = viewport × devicePixelRatio with an
       // explicit CSS size, the official viewer recipe. The text layer's
@@ -289,24 +325,22 @@
       textLayer.className = "pdf-text-layer";
       textLayer.style.setProperty("--total-scale-factor", String(scale));
       host.replaceChildren(canvas, textLayer);
-      renderTask = page.render({
+      const renderTask = page.render({
         canvas,
         canvasContext: canvas.getContext("2d") ?? undefined,
         viewport: vp,
         transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
       });
-      activeRenders.set(pageNo, renderTask);
+      mine.task = renderTask;
+      mine.canvas = canvas;
       await renderTask.promise;
+      if (!current()) return;
       await new pdfjs.TextLayer({
         textContentSource: page.streamTextContent(),
         container: textLayer,
         viewport: vp,
       }).render();
-      if (doc !== d || !renderedPages.has(pageNo)) {
-        dropCanvases(host);
-        host.replaceChildren();
-        return;
-      }
+      if (!current()) return;
       // Official viewer's endOfContent (pdf_viewer.mjs #bindMouse): a
       // user-select:none slab pinned at the layer bottom that covers the
       // layer (below the spans, z-index 0) while a selection drag is
@@ -451,16 +485,18 @@
       // window) picks up its marks; a fresh layer has none to strip.
       if (hlQuery) applyPageHighlights(pageNo);
     } catch (e) {
+      // Not ours any more: superseded, released or unmounted — whoever owns
+      // the page now owns its cleanup. This is the path a cancelled paint
+      // takes, and it is not a failure.
+      if (!current()) return;
       console.info("[aiv-pdf] STACK", pageNo, e instanceof Error && e.stack ? e.stack.split("\n").slice(0, 6).join(" | ") : String(e));
-      // cancelled render (zoom churn / destroy) — clear the slot so DOM
-      // stays in sync with renderedPages; the next pass re-renders it.
-      if (doc === d) {
-        releasePage(pageNo);
-      }
+      // A genuine failure while this paint still owns the page: release it
+      // so the DOM stays in sync with renderedPages; the next pass
+      // re-renders it.
+      releasePage(pageNo);
     } finally {
-      if (activeRenders.get(pageNo) === renderTask) {
-        activeRenders.delete(pageNo);
-      }
+      if (current()) activeRenders.delete(pageNo);
+      else letGo();
     }
   }
 
@@ -479,9 +515,10 @@
   }
 
   function releasePage(pageNo: number) {
-    // Cancel any render still pending for this page (M7): without this the
-    // orphaned task would finish painting into a detached host.
-    activeRenders.get(pageNo)?.cancel();
+    // Cancel the paint that owns this page (M7): without this the orphaned
+    // task would finish painting into a detached host. The paint then
+    // exits through its "not mine any more" path.
+    activeRenders.get(pageNo)?.task?.cancel();
     activeRenders.delete(pageNo);
     renderedPages.delete(pageNo);
     renderedScale.delete(pageNo);
@@ -780,6 +817,16 @@
     slots.set(pageNo, el);
     return {
       destroy() {
+        // A slot's canvases die with the slot — whatever takes the slot
+        // away (tab close, pages re-created). This is the ONLY place that
+        // reliably sees them at teardown: Svelte defers a component's
+        // top-level $effect / onMount until after mount and tears effects
+        // down in creation order, so the template's slots are gone (and
+        // this map empty) before the unmount cleanup below runs. The 0.8.44
+        // cleanup loop over `slots` therefore never found a canvas —
+        // measured 2026-12-21: three canvases holding 44 MB of bitmaps
+        // outlived the close until a garbage collection.
+        dropCanvases(el);
         slots.delete(pageNo);
       },
     };

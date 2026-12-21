@@ -5,6 +5,9 @@
   sample-100p-text.pdf  100 pages, same pattern
   sample-100p-scan.pdf  100 pages, image-only (noise JPEG, ~18 MB total)
   tab-1.pdf..tab-5.pdf  2 pages each, small text
+  sample-jbig2.pdf / sample-jpx.pdf / sample-cjk-cmap.pdf  one page each,
+      hand-assembled; each needs a file the PDF engine fetches from outside
+      the document (spec-029: a viewer without them paints blank pages)
 
 Line pattern is load-bearing: e2e scripts assert on
 "Page {p} line {l}: The quick brown fox jumps over the lazy dog. ..."
@@ -84,6 +87,136 @@ def scan_pdf(path, pages, seed=42):
         c.drawImage(ImageReader(buf), 0, 0, width=w, height=h)
         c.showPage()
     c.save()
+
+
+# --- spec-029 (0.8.46): engine-external-file fixtures -----------------------
+# Three one-page PDFs assembled byte by byte (no paper content). Each one
+# needs a file the PDF engine fetches from OUTSIDE the document — a decoder
+# component or a character table — so a viewer that does not ship those
+# files paints a blank page (owner 2026-12-21: a scanned paper that was all
+# white however far he scrolled). Line pattern etc. above stay untouched.
+
+def _u32(v):
+    return bytes([(v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255])
+
+
+def _jbig2_segment(number, seg_type, body):
+    """ITU-T T.88 segment header: number, flags (type in the low 6 bits), no
+    referred-to segments, 1-byte page association, known data length."""
+    return _u32(number) + bytes([seg_type, 0x00, 0x01]) + _u32(len(body)) + body
+
+
+def _jbig2_page_info(w, h):
+    """T.88 7.3. An embedded JBIG2 stream must open with one of these; the
+    engine's decoder rejects the stream without it (Jbig2Error)."""
+    return _jbig2_segment(0, 48, _u32(w) + _u32(h) + _u32(0) + _u32(0)
+                          + bytes(3) + bytes(38 - 19))
+
+
+def _jbig2_generic_region(w, h, data):
+    """T.88 7.4.1 immediate lossless generic region, template 0, arithmetic
+    coded. All-zero arithmetic bytes decode through the engine's real WASM
+    decoder to a fixed pattern, about 64 % dark (20 913 of 32 768 px)."""
+    at_pixels = bytes([3, 0xFF, 0xFD, 0xFF, 2, 0xFE, 0xFE, 0xFE])
+    return _jbig2_segment(1, 38, _u32(w) + _u32(h) + _u32(0) + _u32(0)
+                          + bytes([0x00, 0x00]) + at_pixels + data)
+
+
+def _stream_obj(dict_extra, data):
+    return b"<< /Length %d %s>>\nstream\n" % (len(data), dict_extra) + data + b"\nendstream"
+
+
+def _assemble_pdf(path, objs):
+    """Write `objs` (complete object bodies) as one classic-xref PDF."""
+    out = [b"%PDF-1.4\n"]
+    offsets = []
+    pos = len(out[0])
+    for i, body in enumerate(objs):
+        offsets.append(pos)
+        piece = b"%d 0 obj\n" % (i + 1) + body + b"\nendobj\n"
+        out.append(piece)
+        pos += len(piece)
+    xref = pos
+    x = "xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    x += "".join("%010d 00000 n \n" % o for o in offsets)
+    x += "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objs) + 1, xref)
+    out.append(x.encode("ascii"))
+    with open(path, "wb") as f:
+        f.write(b"".join(out))
+
+
+_ONE_PAGE_HEAD = [
+    b"<< /Type /Catalog /Pages 2 0 R >>",
+    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+]
+
+
+def _image_page_pdf(path, img, w, h, image_dict):
+    """One 300x200 page holding a single full-size image XObject."""
+    _assemble_pdf(path, _ONE_PAGE_HEAD + [
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+        b"/Resources << /XObject << /Im0 5 0 R >> >> >>",
+        _stream_obj(b"", b"q %d 0 0 %d 20 20 cm /Im0 Do Q" % (w, h)),
+        _stream_obj(b"/Type /XObject /Subtype /Image /Width %d /Height %d " % (w, h)
+                    + image_dict, img),
+    ])
+
+
+def jbig2_pdf(path):
+    """sample-jbig2.pdf: the picture is a JBIG2 stream — the encoding of the
+    owner's scanned paper; the engine decodes it with an external component."""
+    img = _jbig2_page_info(256, 128) + _jbig2_generic_region(256, 128, bytes(16384))
+    _image_page_pdf(path, img, 256, 128,
+                    b"/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode")
+
+
+def jpx_pdf(path):
+    """sample-jpx.pdf: the picture is a JPEG2000 codestream — the other half
+    of the same decoder component (8 px light/dark stripes, half dark)."""
+    from PIL import Image
+    img = Image.new("L", (256, 128), 255)
+    px = img.load()
+    for y in range(128):
+        for x in range(0, 256, 16):
+            for dx in range(8):
+                px[x + dx, y] = 0
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG2000")
+    _image_page_pdf(path, buf.getvalue(), 256, 128,
+                    b"/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /JPXDecode")
+
+
+CJK_SAMPLE = "中文测试样本"
+
+
+def cjk_cmap_pdf(path):
+    """sample-cjk-cmap.pdf: text in a CID font whose character table is NOT
+    in the file (/UniGB-UCS2-H, no embedded font program) — the engine must
+    fetch the table from outside or the characters are lost."""
+    content = ("BT /F1 28 Tf 24 110 Td <%s> Tj ET"
+               % CJK_SAMPLE.encode("utf-16-be").hex().upper()).encode("ascii")
+    _assemble_pdf(path, _ONE_PAGE_HEAD + [
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        _stream_obj(b"", content),
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light "
+        b"/Encoding /UniGB-UCS2-H /DescendantFonts [6 0 R] >>",
+        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light "
+        b"/CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 5 >> "
+        b"/FontDescriptor 7 0 R /DW 1000 >>",
+        b"<< /Type /FontDescriptor /FontName /STSong-Light /Flags 4 "
+        b"/FontBBox [-25 -254 1000 880] /ItalicAngle 0 /Ascent 880 /Descent -254 "
+        b"/CapHeight 880 /StemV 93 >>",
+    ])
+
+
+# The engine-external trio, in the order the PDF suite opens them.
+ENGINE_JOBS = [
+    ("sample-jbig2.pdf", jbig2_pdf),
+    ("sample-jpx.pdf", jpx_pdf),
+    ("sample-cjk-cmap.pdf", cjk_cmap_pdf),
+]
 
 
 DEMO_EXE_SRC = """// demo.exe fixture — a REAL tiny console program so the owner's
@@ -440,6 +573,8 @@ def rebuild_project(root):
                  header=f"Tab fixture {i}")
     spine_pdf(os.path.join(pdf_dir, "sample-spine.pdf"))
     scan_pdf(os.path.join(pdf_dir, "sample-100p-scan.pdf"), 100)
+    for name, job in ENGINE_JOBS:
+        job(os.path.join(pdf_dir, name))
     print(f"project rebuilt at {root}")
 
 
@@ -465,7 +600,7 @@ def main():
 
     jobs = ([f"sample-{n}p-text.pdf" for n in (10, 100)]
             + [f"tab-{i}.pdf" for i in range(1, 6)]
-            + ["sample-spine.pdf"])
+            + ["sample-spine.pdf"] + [name for name, _ in ENGINE_JOBS])
     existing = [j for j in jobs + ["sample-100p-scan.pdf"]
                 if os.path.exists(os.path.join(args.target, j))]
     if existing and not args.force:
@@ -479,6 +614,8 @@ def main():
         text_pdf(os.path.join(args.target, f"tab-{i}.pdf"), 2,
                  header=f"Tab fixture {i}")
     scan_pdf(os.path.join(args.target, "sample-100p-scan.pdf"), 100)
+    for name, job in ENGINE_JOBS:
+        job(os.path.join(args.target, name))
 
     from pypdf import PdfReader
     for f in sorted(os.listdir(args.target)):

@@ -15,11 +15,11 @@
 | 脚本 | 覆盖 | 何时跑 |
 |---|---|---|
 | `pdf-selection-battery.py` | PDF 文本选择全场景(V1–V8:正常拖/边距出界/按住空白上下移动[owner 反选原场景]/行首垫内起选/跨页/串台污染/宽屏右出界[Emulation 1536]/双击选词)。页面内派发事件驱动 | 凡动 PdfViewer/文本层/选择驱动 |
-| `pdf-suite.py` | PDF 查看器功能 19 项:渲染/翻页/缩放/fit/搜索/虚拟化/释放/恢复/扫描件 | 凡动 PDF 相关 |
+| `pdf-suite.py` | PDF 查看器功能 40 项:渲染/翻页/缩放/fit/搜索/虚拟化/释放/恢复/扫描件 + 2026-12-21 起读画布像素的守卫(打开不滚动就有墨 / 切回页签 / JBIG2 与 JPEG2000 样本有墨 / 引擎组件由应用自己提供且逐字节一致 / 非内嵌中文字体不丢字 / 被取代的绘制不记失败 / 关页签当场清零在屏画布);清单与数字以 docs/testing.md §3 为准 | 凡动 PDF 相关 |
 | `phase3-suite.py` | 查看器回归(MD/代码/JSON/图片/页签/编码/快捷键),自启动版 | 凡动查看器与页签 |
 | `acceptance-r3.py` | 验收轮 8 项:更新按钮位置/MD 任务清单/右键 Copy/PDF 文本层 | UI 通用改动 |
 | `real-input-battery.py` | 真实鼠标 8 手势电池(app+官方 oracle 双模式,前台守卫+事件到达验证) | **仅 owner 明确许可占用鼠标时**;日常禁用 |
-| `make-fixtures.py` | 重建 PDF 夹具(10 页文本/100 页文本/100 页扫描 ~14MB/tab-1..5;`--target DIR --force`) | 夹具丢失/损坏时 |
+| `make-fixtures.py` | 重建 PDF 夹具(10 页文本/100 页文本/100 页扫描 ~14MB/tab-1..5 + 三个手拼的外置组件样本 sample-jbig2 / sample-jpx / sample-cjk-cmap,各 1 页;`--target DIR --force`) | 夹具丢失/损坏时 |
 | `oracle/oracle.html` | 官方 pdf.js 完整查看器驱动页(判定"我们的问题还是上游/内核") | 疑上游问题时 |
 
 ## oracle 搭建(一次性,约 2 分钟)
